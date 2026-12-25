@@ -51,6 +51,88 @@ function resolveDynamicToken(token, ctx = {}) {
   return null;
 }
 
+function ipv4ToInt(ip) {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  let num = 0;
+  for (const p of parts) {
+    if (!/^\d{1,3}$/.test(p)) return null;
+    const n = Number(p);
+    if (n < 0 || n > 255) return null;
+    num = (num << 8) | n;
+  }
+  return num >>> 0;
+}
+
+function matchIpPattern(url, rawPattern) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const hostname = parsed.hostname;
+  const urlPort = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+
+  let ipExpr = rawPattern.trim();
+  let reqPort = null;
+  // Support optional port suffix like 192.168.3.*:8080 or 192.168.3.0/24:8080
+  const portMatch = ipExpr.match(/^(.*):(\d+)$/);
+  if (portMatch) {
+    ipExpr = portMatch[1].trim();
+    reqPort = portMatch[2];
+    if (urlPort !== reqPort) return false;
+  }
+
+  // 1. CIDR e.g. 192.168.3.0/24
+  if (ipExpr.includes('/')) {
+    const [base, prefixStr] = ipExpr.split('/');
+    const baseInt = ipv4ToInt(base);
+    const hostInt = ipv4ToInt(hostname);
+    const prefix = Number(prefixStr);
+    if (baseInt === null || hostInt === null || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
+      return false;
+    }
+    const mask = prefix === 0 ? 0 : (~0 << (32 - prefix)) >>> 0;
+    return (baseInt & mask) === (hostInt & mask);
+  }
+
+  // 2. IP range e.g. 192.168.3.10-192.168.3.50
+  if (ipExpr.includes('-')) {
+    const [startIp, endIp] = ipExpr.split('-').map((s) => s.trim());
+    const startInt = ipv4ToInt(startIp);
+    const endInt = ipv4ToInt(endIp);
+    const hostInt = ipv4ToInt(hostname);
+    if (startInt === null || endInt === null || hostInt === null) return false;
+    const lo = Math.min(startInt, endInt);
+    const hi = Math.max(startInt, endInt);
+    return hostInt >= lo && hostInt <= hi;
+  }
+
+  // 3. IP wildcard e.g. 192.168.3.*
+  if (ipExpr.includes('*')) {
+    const expr = '^' + ipExpr.split('*').map(escapeRegex).join('[^.:/]+') + '$';
+    try {
+      return new RegExp(expr).test(hostname);
+    } catch {
+      return false;
+    }
+  }
+
+  // 4. Exact IP/host
+  return hostname === ipExpr;
+}
+
+function matchKeywordPattern(url, rawPattern) {
+  const lowerUrl = url.toLowerCase();
+  const terms = rawPattern
+    .split('&&')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+  if (terms.length === 0) return false;
+  return terms.every((term) => lowerUrl.includes(term));
+}
+
 export function matchUrl(url, matchCfg) {
   if (!url || !matchCfg || !matchCfg.pattern) return false;
   const pattern = String(matchCfg.pattern).trim();
@@ -61,6 +143,10 @@ export function matchUrl(url, matchCfg) {
       return url === pattern;
     case MatchType.PREFIX:
       return url.startsWith(pattern);
+    case MatchType.IP:
+      return matchIpPattern(url, pattern);
+    case MatchType.KEYWORD:
+      return matchKeywordPattern(url, pattern);
     case MatchType.REGEX: {
       try {
         return new RegExp(pattern).test(url);
@@ -80,11 +166,26 @@ export function matchUrl(url, matchCfg) {
   }
 }
 
+export function getRuleUrlMatches(rule) {
+  if (Array.isArray(rule?.urlMatches) && rule.urlMatches.length > 0) {
+    return rule.urlMatches;
+  }
+  if (rule?.urlMatch?.pattern) {
+    return [rule.urlMatch];
+  }
+  return [];
+}
+
+export function matchRuleUrl(url, rule) {
+  const list = getRuleUrlMatches(rule);
+  return list.some((m) => matchUrl(url, m));
+}
+
 export function findMatchingRules(url, rules, { onlyEnabled = true } = {}) {
   if (!Array.isArray(rules)) return [];
   return rules.filter((rule) => {
     if (onlyEnabled && !rule.enabled) return false;
-    return matchUrl(url, rule.urlMatch);
+    return matchRuleUrl(url, rule);
   });
 }
 

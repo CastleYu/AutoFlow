@@ -15,6 +15,15 @@ export function makeId(prefix = 'r') {
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
 }
 
+export function normalizeUrlMatch(m = {}) {
+  return {
+    id: m.id || makeId('u'),
+    type: Object.values(MatchType).includes(m.type) ? m.type : MatchType.WILDCARD,
+    pattern: String(m.pattern ?? ''),
+    note: String(m.note ?? '')
+  };
+}
+
 export function normalizeStep(step = {}) {
   const onError = Object.values(ErrorPolicy).includes(step.onError)
     ? step.onError
@@ -22,12 +31,17 @@ export function normalizeStep(step = {}) {
       ? ErrorPolicy.SKIP
       : ErrorPolicy.STOP;
 
+  let selectorMode = Object.values(SelectorMode).includes(step.selectorMode)
+    ? step.selectorMode
+    : SelectorMode.CSS;
+  if (selectorMode === SelectorMode.TEXT) {
+    selectorMode = SelectorMode.TEXT_CONTAINS;
+  }
+
   return {
     id: step.id || makeId('s'),
     action: Object.values(ActionType).includes(step.action) ? step.action : ActionType.INPUT,
-    selectorMode: Object.values(SelectorMode).includes(step.selectorMode)
-      ? step.selectorMode
-      : SelectorMode.CSS,
+    selectorMode,
     selector: String(step.selector ?? ''),
     value: String(step.value ?? ''),
     checked: Boolean(step.checked ?? true),
@@ -67,6 +81,15 @@ export function normalizeVariable(v = {}) {
 }
 
 export function normalizeRule(rule = {}) {
+  let urlMatches = [];
+  if (Array.isArray(rule.urlMatches) && rule.urlMatches.length > 0) {
+    urlMatches = rule.urlMatches.map(normalizeUrlMatch);
+  } else if (rule.urlMatch) {
+    urlMatches = [normalizeUrlMatch(rule.urlMatch)];
+  } else {
+    urlMatches = [normalizeUrlMatch({ type: MatchType.WILDCARD, pattern: '' })];
+  }
+
   return {
     id: rule.id || makeId('rule'),
     name: String(rule.name ?? '未命名规则').trim() || '未命名规则',
@@ -79,11 +102,11 @@ export function normalizeRule(rule = {}) {
     cooldownMs: Number.isFinite(Number(rule.cooldownMs))
       ? Math.max(0, Number(rule.cooldownMs))
       : Limits.DEFAULT_COOLDOWN_MS,
+    urlMatches,
+    // Keep legacy urlMatch synced to first entry
     urlMatch: {
-      type: Object.values(MatchType).includes(rule.urlMatch?.type)
-        ? rule.urlMatch.type
-        : MatchType.WILDCARD,
-      pattern: String(rule.urlMatch?.pattern ?? '')
+      type: urlMatches[0].type,
+      pattern: urlMatches[0].pattern
     },
     variables: Array.isArray(rule.variables)
       ? rule.variables.map(normalizeVariable).filter((v) => v.key)
@@ -98,20 +121,36 @@ const OPTIONAL_SELECTOR_ACTIONS = new Set([ActionType.WAIT, ActionType.SCROLL, A
 export function validateRule(rule) {
   const errors = [];
   if (!rule.name?.trim()) errors.push('规则名称不能为空');
-  if (!rule.urlMatch?.pattern?.trim()) errors.push('网址匹配规则不能为空');
-  if (rule.urlMatch?.type === MatchType.REGEX) {
-    try {
-      new RegExp(rule.urlMatch.pattern);
-    } catch (err) {
-      errors.push(`正则表达式无效：${err.message}`);
-    }
+
+  const urlList =
+    Array.isArray(rule.urlMatches) && rule.urlMatches.length > 0
+      ? rule.urlMatches
+      : rule.urlMatch
+        ? [rule.urlMatch]
+        : [];
+
+  if (urlList.length === 0 || urlList.every((m) => !m.pattern?.trim())) {
+    errors.push('至少需要配置一条有效的网址匹配规则');
+  } else {
+    urlList.forEach((m, idx) => {
+      if (!m.pattern?.trim()) {
+        errors.push(`第 ${idx + 1} 条网址规则不能为空`);
+      } else if (m.type === MatchType.REGEX) {
+        try {
+          new RegExp(m.pattern);
+        } catch (err) {
+          errors.push(`第 ${idx + 1} 条网址正则无效：${err.message}`);
+        }
+      }
+    });
   }
+
   if (!Array.isArray(rule.steps) || rule.steps.length === 0) {
     errors.push('至少需要添加一个执行步骤');
   } else {
     rule.steps.forEach((step, idx) => {
       if (!OPTIONAL_SELECTOR_ACTIONS.has(step.action) && !step.selector?.trim()) {
-        errors.push(`第 ${idx + 1} 步缺少目标选择器或文本`);
+        errors.push(`第 ${idx + 1} 步缺少目标选择器或关键字`);
       }
       if (step.selectorMode === SelectorMode.XPATH && step.selector?.trim()) {
         if (typeof document !== 'undefined' && typeof document.createExpression === 'function') {
@@ -128,11 +167,12 @@ export function validateRule(rule) {
 }
 
 export function cloneRuleForInstance(rule, overrides = {}) {
+  const copy = structuredClone(rule);
   return normalizeRule({
-    ...structuredClone(rule),
+    ...copy,
     id: makeId('rule'),
     name: overrides.name || `${rule.name} (副本)`,
-    urlMatch: overrides.urlMatch || { ...rule.urlMatch },
+    urlMatches: overrides.urlMatches || (copy.urlMatches || [copy.urlMatch]).map((m) => ({ ...m, id: makeId('u') })),
     updatedAt: new Date().toISOString()
   });
 }
@@ -185,16 +225,16 @@ export function createScenarioTemplates() {
   return [
     normalizeRule({
       id: 'tpl_intranet_login',
-      name: '内网测试环境 A - 自动登录',
+      name: '内网多实例登录模板（IP 网段 + 语义定位）',
       group: '内网多实例',
-      notes: '复制此规则并修改 IP 与变量即可快速适配同项目其他实例',
+      notes: '支持追加多个内网 IP/网段规则，使用 placeholder 与按钮文本精准登录，复制即可适配不同密码实例',
       enabled: true,
       triggerMode: TriggerMode.AUTO,
       cooldownMs: 10000,
-      urlMatch: {
-        type: MatchType.WILDCARD,
-        pattern: 'http://192.168.*.*/login*'
-      },
+      urlMatches: [
+        { type: MatchType.IP, pattern: '192.168.3.0/24:8080', note: '测试网段 A' },
+        { type: MatchType.KEYWORD, pattern: 'login && admin', note: '后台登录关键字' }
+      ],
       variables: [
         { key: 'username', value: 'admin', secret: false },
         { key: 'password', value: 'demo-pass-123', secret: true }
@@ -202,8 +242,8 @@ export function createScenarioTemplates() {
       steps: [
         {
           action: ActionType.INPUT,
-          selectorMode: SelectorMode.CSS,
-          selector: '#username, input[name="username"]',
+          selectorMode: SelectorMode.PLACEHOLDER,
+          selector: '账号',
           value: '{{username}}',
           delayMs: 80,
           retryCount: 2,
@@ -211,14 +251,14 @@ export function createScenarioTemplates() {
         },
         {
           action: ActionType.INPUT,
-          selectorMode: SelectorMode.CSS,
-          selector: '#password, input[type="password"]',
+          selectorMode: SelectorMode.PLACEHOLDER,
+          selector: '密码',
           value: '{{password}}',
           delayMs: 80
         },
         {
           action: ActionType.CLICK,
-          selectorMode: SelectorMode.TEXT,
+          selectorMode: SelectorMode.TEXT_EXACT,
           selector: '登录',
           delayMs: 150,
           when: {
@@ -231,16 +271,16 @@ export function createScenarioTemplates() {
     }),
     normalizeRule({
       id: 'tpl_conditional_form',
-      name: '工单表单条件填写与自动确认',
+      name: '条件表单自动填写与弹窗确认模板',
       group: '表单自动化',
-      notes: '支持动态日期 {{$date}}、条件勾选备份与自动点击二次确认弹窗',
+      notes: '使用「Label 后输入框」「父层级按钮」及前置条件自动完成工单填写与二次确认',
       enabled: true,
       triggerMode: TriggerMode.AUTO,
       cooldownMs: 6000,
-      urlMatch: {
-        type: MatchType.WILDCARD,
-        pattern: '*://*/forms/*'
-      },
+      urlMatches: [
+        { type: MatchType.WILDCARD, pattern: '*://*/forms/*', note: '表单路径通配' },
+        { type: MatchType.REGEX, pattern: '^https?://.*(ticket|approval).*', note: '审批单正则' }
+      ],
       variables: [
         { key: 'applicant', value: '张工', secret: false },
         { key: 'reason', value: '常规版本发布同步 ({{$date}})', secret: false }
@@ -248,15 +288,15 @@ export function createScenarioTemplates() {
       steps: [
         {
           action: ActionType.INPUT,
-          selectorMode: SelectorMode.CSS,
-          selector: '#applicant',
+          selectorMode: SelectorMode.LABEL_AFTER,
+          selector: '申请人',
           value: '{{applicant}}',
           delayMs: 80
         },
         {
           action: ActionType.SELECT,
-          selectorMode: SelectorMode.CSS,
-          selector: '#env-select',
+          selectorMode: SelectorMode.LABEL_AFTER,
+          selector: '发布环境',
           value: 'staging',
           delayMs: 100
         },
@@ -274,14 +314,14 @@ export function createScenarioTemplates() {
         },
         {
           action: ActionType.INPUT,
-          selectorMode: SelectorMode.CSS,
-          selector: '#reason',
+          selectorMode: SelectorMode.LABEL_AFTER,
+          selector: '变更说明',
           value: '{{reason}}',
           delayMs: 80
         },
         {
           action: ActionType.CLICK,
-          selectorMode: SelectorMode.TEXT,
+          selectorMode: SelectorMode.PARENT_TEXT_BUTTON,
           selector: '提交审核',
           delayMs: 150
         },
@@ -295,8 +335,8 @@ export function createScenarioTemplates() {
         },
         {
           action: ActionType.CLICK,
-          selectorMode: SelectorMode.TEXT,
-          selector: '确认继续',
+          selectorMode: SelectorMode.PARENT_TEXT_BUTTON,
+          selector: '二次确认 >> 确认继续',
           delayMs: 120,
           onError: ErrorPolicy.SKIP,
           when: {

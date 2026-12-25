@@ -9,7 +9,7 @@ import {
   SelectorMode,
   TriggerMode
 } from '../shared/constants.js';
-import { matchUrl } from '../shared/matcher.js';
+import { getRuleUrlMatches, matchUrl } from '../shared/matcher.js';
 import {
   cloneRuleForInstance,
   createScenarioTemplates,
@@ -18,6 +18,7 @@ import {
   makeId,
   normalizeRule,
   normalizeStep,
+  normalizeUrlMatch,
   validateRule
 } from '../shared/schema.js';
 import { Store } from '../shared/storage.js';
@@ -28,19 +29,50 @@ let draftRule = null;
 let lastPick = null;
 
 const elCards = document.getElementById('rule-cards');
+const elStats = document.getElementById('header-stats');
 const elSearch = document.getElementById('search-rules');
 const elFilterGroup = document.getElementById('filter-group');
 const elExportGroup = document.getElementById('export-group');
 const elEditorEmpty = document.getElementById('editor-empty');
 const elForm = document.getElementById('rule-form');
 const elErrors = document.getElementById('form-errors');
+const elUrlList = document.getElementById('url-matches-list');
 const elVarsList = document.getElementById('vars-list');
 const elStepsList = document.getElementById('steps-list');
 const elToast = document.getElementById('page-toast');
 const elTesterInput = document.getElementById('url-tester-input');
 const elTesterResult = document.getElementById('url-tester-result');
+const elInspectorLogs = document.getElementById('inspector-logs');
 const elTemplateDialog = document.getElementById('template-dialog');
 const elDeleteDialog = document.getElementById('delete-dialog');
+
+const MATCH_TYPE_OPTIONS = [
+  [MatchType.IP, 'IP / 网段'],
+  [MatchType.WILDCARD, '通配符 (*)'],
+  [MatchType.KEYWORD, '关键字 (&&)'],
+  [MatchType.REGEX, '正则表达式'],
+  [MatchType.PREFIX, '前缀匹配'],
+  [MatchType.EXACT, '精确匹配']
+];
+
+const MATCH_PLACEHOLDERS = {
+  [MatchType.IP]: '192.168.3.0/24:8080 或 192.168.3.* 或 192.168.3.10-192.168.3.50',
+  [MatchType.WILDCARD]: 'http://192.168.3.*:8080/login*',
+  [MatchType.KEYWORD]: 'login && admin（多个关键字用 && 连接）',
+  [MatchType.REGEX]: '^https?://192\\.168\\.\\d+\\.\\d+:8080/login',
+  [MatchType.PREFIX]: 'http://192.168.3.23:8080/admin/',
+  [MatchType.EXACT]: 'http://192.168.3.23:8080/login'
+};
+
+const SELECTOR_PLACEHOLDERS = {
+  [SelectorMode.PLACEHOLDER]: '输入 placeholder 关键字，如 密码 / 请输入账号',
+  [SelectorMode.LABEL_AFTER]: '输入标题文本，如 用户名 / 申请人 / 发布环境',
+  [SelectorMode.TEXT_EXACT]: '按钮完整文本，如 登录',
+  [SelectorMode.TEXT_CONTAINS]: '按钮包含的文本，如 确认 / 提交',
+  [SelectorMode.PARENT_TEXT_BUTTON]: '父层级文本或 "容器文本 >> 按钮文本"，如 二次确认 >> 确认继续',
+  [SelectorMode.CSS]: 'CSS 选择器，如 #username 或 input[name="user"]',
+  [SelectorMode.XPATH]: 'XPath 路径，如 //button[contains(text(),"登录")]'
+};
 
 function notify(msg) {
   elToast.textContent = msg;
@@ -48,10 +80,63 @@ function notify(msg) {
   clearTimeout(notify._t);
   notify._t = setTimeout(() => {
     elToast.hidden = true;
-  }, 2800);
+  }, 2600);
 }
 
-function updateGroupSelects() {
+function createSelect(options, value, onChange) {
+  const sel = document.createElement('select');
+  for (const [val, label] of options) {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = label;
+    sel.appendChild(opt);
+  }
+  sel.value = value;
+  sel.addEventListener('change', () => onChange(sel.value));
+  return sel;
+}
+
+function createGroupedSelectorSelect(value, onChange) {
+  const sel = document.createElement('select');
+  const groups = [
+    {
+      label: '高级语义选择器',
+      items: [
+        [SelectorMode.PLACEHOLDER, 'Placeholder 含关键字'],
+        [SelectorMode.LABEL_AFTER, 'Label 标题后输入框'],
+        [SelectorMode.TEXT_EXACT, '按钮文本等于'],
+        [SelectorMode.TEXT_CONTAINS, '按钮文本包含'],
+        [SelectorMode.PARENT_TEXT_BUTTON, '含文本的父层级按钮']
+      ]
+    },
+    {
+      label: '标准选择器',
+      items: [
+        [SelectorMode.CSS, 'CSS 选择器'],
+        [SelectorMode.XPATH, 'XPath 路径']
+      ]
+    }
+  ];
+  for (const g of groups) {
+    const og = document.createElement('optgroup');
+    og.label = g.label;
+    for (const [val, label] of g.items) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      og.appendChild(opt);
+    }
+    sel.appendChild(og);
+  }
+  sel.value = value === SelectorMode.TEXT ? SelectorMode.TEXT_CONTAINS : value;
+  sel.addEventListener('change', () => onChange(sel.value));
+  return sel;
+}
+
+function updateStatsAndGroups() {
+  const enabledCount = rules.filter((r) => r.enabled).length;
+  elStats.textContent = `启用 ${enabledCount} / 共 ${rules.length} 条`;
+
   const groups = Array.from(new Set(rules.map((r) => r.group).filter(Boolean))).sort();
   for (const sel of [elFilterGroup, elExportGroup]) {
     const prev = sel.value;
@@ -78,9 +163,10 @@ function renderSidebar() {
   const filtered = rules.filter((r) => {
     if (grp && r.group !== grp) return false;
     if (!kw) return true;
+    const urls = getRuleUrlMatches(r).map((m) => m.pattern).join(' ');
     return (
       r.name.toLowerCase().includes(kw) ||
-      r.urlMatch.pattern.toLowerCase().includes(kw) ||
+      urls.toLowerCase().includes(kw) ||
       r.group.toLowerCase().includes(kw)
     );
   });
@@ -95,48 +181,154 @@ function renderSidebar() {
   }
 
   for (const rule of filtered) {
+    const urlList = getRuleUrlMatches(rule);
     const card = document.createElement('div');
     card.className = `rule-card ${rule.id === selectedId ? 'selected' : ''}`;
     card.addEventListener('click', () => selectRule(rule.id));
 
     const top = document.createElement('div');
     top.className = 'rule-card-top';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'rule-card-title';
+    const dot = document.createElement('span');
+    dot.className = `status-dot ${rule.enabled ? 'on' : ''}`;
     const name = document.createElement('span');
     name.className = 'rule-card-name';
     name.textContent = rule.name;
-    const status = document.createElement('span');
-    status.className = `pill ${rule.enabled ? 'ok' : ''}`;
-    status.textContent = rule.enabled ? '启用' : '停用';
-    top.append(name, status);
+    titleWrap.append(dot, name);
+
+    const cloneMini = document.createElement('button');
+    cloneMini.type = 'button';
+    cloneMini.className = 'mini-action';
+    cloneMini.textContent = '复制';
+    cloneMini.title = '复制此自动化规则';
+    cloneMini.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const copy = cloneRuleForInstance(rule);
+      rules.unshift(copy);
+      await persistRules();
+      selectRule(copy.id);
+      notify(`已复制「${rule.name}」`);
+    });
+
+    top.append(titleWrap, cloneMini);
 
     const pat = document.createElement('div');
     pat.className = 'rule-card-pattern mono';
-    pat.textContent = rule.urlMatch.pattern || '(未设置网址规则)';
+    pat.textContent = urlList[0]?.pattern || '(未配置网址)';
 
-    const meta = document.createElement('div');
-    meta.className = 'rule-card-meta';
-    meta.textContent = `${rule.group} · ${rule.steps.length} 步 · ${
-      rule.triggerMode === TriggerMode.AUTO ? '自动' : '手动'
-    }`;
+    const foot = document.createElement('div');
+    foot.className = 'rule-card-foot';
+    foot.textContent = `${rule.group} · ${urlList.length} 网址 · ${rule.steps.length} 步`;
 
-    card.append(top, pat, meta);
+    card.append(top, pat, foot);
     elCards.appendChild(card);
   }
 }
 
 function runUrlTester() {
   const testUrl = elTesterInput.value.trim();
+  if (!draftRule) return;
+
+  const rows = elUrlList.querySelectorAll('.url-row');
   if (!testUrl) {
-    elTesterResult.textContent = '等待测试';
-    elTesterResult.className = 'tester-result';
+    elTesterResult.textContent = '输入网址后将实时标出命中的规则行';
+    elTesterResult.className = 'tester-summary';
+    rows.forEach((row) => {
+      row.classList.remove('hit');
+      const tag = row.querySelector('.hit-tag');
+      if (tag) {
+        tag.textContent = '待测';
+        tag.className = 'hit-tag';
+      }
+    });
     return;
   }
-  const hit = matchUrl(testUrl, {
-    type: document.getElementById('f-match-type').value,
-    pattern: document.getElementById('f-match-pattern').value
+
+  const hits = [];
+  draftRule.urlMatches.forEach((m, idx) => {
+    const matched = matchUrl(testUrl, m);
+    if (matched) hits.push(idx + 1);
+    const row = rows[idx];
+    if (row) {
+      row.classList.toggle('hit', matched);
+      const tag = row.querySelector('.hit-tag');
+      if (tag) {
+        tag.textContent = matched ? '命中' : '未中';
+        tag.className = `hit-tag ${matched ? 'ok' : ''}`;
+      }
+    }
   });
-  elTesterResult.textContent = hit ? '匹配成功' : '不匹配';
-  elTesterResult.className = `tester-result ${hit ? 'hit' : 'miss'}`;
+
+  if (hits.length > 0) {
+    elTesterResult.textContent = `匹配成功：命中第 ${hits.join('、')} 条网址规则`;
+    elTesterResult.className = 'tester-summary hit';
+  } else {
+    elTesterResult.textContent = '未命中当前自动化的任何网址规则';
+    elTesterResult.className = 'tester-summary miss';
+  }
+}
+
+function renderUrlMatches() {
+  elUrlList.textContent = '';
+  if (!draftRule) return;
+  if (!Array.isArray(draftRule.urlMatches) || draftRule.urlMatches.length === 0) {
+    draftRule.urlMatches = [normalizeUrlMatch({ type: MatchType.IP, pattern: '' })];
+  }
+
+  draftRule.urlMatches.forEach((m, idx) => {
+    const row = document.createElement('div');
+    row.className = 'url-row';
+
+    const num = document.createElement('span');
+    num.className = 'url-idx';
+    num.textContent = `#${idx + 1}`;
+
+    const patInput = document.createElement('input');
+    patInput.type = 'text';
+    patInput.className = 'mono';
+    patInput.value = m.pattern;
+    patInput.placeholder = MATCH_PLACEHOLDERS[m.type] || '';
+    patInput.addEventListener('input', () => {
+      draftRule.urlMatches[idx].pattern = patInput.value;
+      runUrlTester();
+    });
+
+    const typeSel = createSelect(MATCH_TYPE_OPTIONS, m.type, (val) => {
+      draftRule.urlMatches[idx].type = val;
+      patInput.placeholder = MATCH_PLACEHOLDERS[val] || '';
+      runUrlTester();
+    });
+
+    const noteInput = document.createElement('input');
+    noteInput.type = 'text';
+    noteInput.value = m.note || '';
+    noteInput.placeholder = '备注（如 测试服 A）';
+    noteInput.addEventListener('input', () => {
+      draftRule.urlMatches[idx].note = noteInput.value;
+    });
+
+    const hitTag = document.createElement('span');
+    hitTag.className = 'hit-tag';
+    hitTag.textContent = '待测';
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn sm danger';
+    delBtn.textContent = '移除';
+    delBtn.disabled = draftRule.urlMatches.length <= 1;
+    delBtn.addEventListener('click', () => {
+      draftRule.urlMatches.splice(idx, 1);
+      renderUrlMatches();
+      runUrlTester();
+    });
+
+    row.append(num, typeSel, patInput, noteInput, hitTag, delBtn);
+    elUrlList.appendChild(row);
+  });
+
+  runUrlTester();
 }
 
 function renderVariables() {
@@ -145,7 +337,7 @@ function renderVariables() {
   if (draftRule.variables.length === 0) {
     const p = document.createElement('div');
     p.className = 'muted-text';
-    p.textContent = '暂无变量。多实例登录场景可将 username、password 设为变量，方便复制规则后只改账密。';
+    p.textContent = '暂无变量。可将 username、password 等抽离为变量，方便复制规则后只改账密。';
     elVarsList.appendChild(p);
     return;
   }
@@ -164,7 +356,7 @@ function renderVariables() {
 
     const valInput = document.createElement('input');
     valInput.type = v.secret ? 'password' : 'text';
-    valInput.placeholder = '变量值';
+    valInput.placeholder = '变量值（可嵌套 {{$date}}）';
     valInput.value = v.value;
     valInput.addEventListener('input', () => {
       draftRule.variables[idx].value = valInput.value;
@@ -203,36 +395,18 @@ function renderVariables() {
   });
 }
 
-function createSelect(options, value, onChange) {
-  const sel = document.createElement('select');
-  for (const [val, label] of options) {
-    const opt = document.createElement('option');
-    opt.value = val;
-    opt.textContent = label;
-    sel.appendChild(opt);
-  }
-  sel.value = value;
-  sel.addEventListener('change', () => onChange(sel.value));
-  return sel;
-}
-
 function renderSteps() {
   elStepsList.textContent = '';
   if (!draftRule) return;
 
   const actionOpts = [
     [ActionType.INPUT, '填写输入 (input)'],
+    [ActionType.CLICK, '点击按钮 (click)'],
     [ActionType.CHECK, '勾选/单选 (check)'],
     [ActionType.SELECT, '下拉选择 (select)'],
-    [ActionType.CLICK, '点击按钮 (click)'],
     [ActionType.KEYPRESS, '按键触发 (keypress)'],
     [ActionType.SCROLL, '滚动页面 (scroll)'],
     [ActionType.WAIT, '等待元素/延时 (wait)']
-  ];
-  const modeOpts = [
-    [SelectorMode.CSS, 'CSS 选择器'],
-    [SelectorMode.XPATH, 'XPath 路径'],
-    [SelectorMode.TEXT, '按钮/文本匹配']
   ];
   const errorOpts = [
     [ErrorPolicy.STOP, '失败停止'],
@@ -258,7 +432,7 @@ function renderSteps() {
     top.className = 'step-top';
     const badge = document.createElement('span');
     badge.className = 'step-badge';
-    badge.textContent = `步骤 ${idx + 1}`;
+    badge.textContent = `STEP ${idx + 1}`;
 
     const ops = document.createElement('div');
     ops.className = 'step-ops';
@@ -267,7 +441,7 @@ function renderSteps() {
       const pasteBtn = document.createElement('button');
       pasteBtn.type = 'button';
       pasteBtn.className = 'btn sm';
-      pasteBtn.textContent = '填入上次拾取';
+      pasteBtn.textContent = '填入拾取';
       pasteBtn.addEventListener('click', () => {
         if (step.selectorMode === SelectorMode.XPATH && lastPick.xpath) {
           step.selector = lastPick.xpath;
@@ -325,31 +499,28 @@ function renderSteps() {
       })
     );
 
+    const selInput = document.createElement('input');
+    selInput.type = 'text';
+    selInput.className = 'mono';
+    selInput.value = step.selector;
+    selInput.placeholder = SELECTOR_PLACEHOLDERS[step.selectorMode] || '';
+    selInput.addEventListener('input', () => {
+      step.selector = selInput.value;
+    });
+
     const fMode = document.createElement('label');
     fMode.className = 'field';
     fMode.append(
       Object.assign(document.createElement('span'), { textContent: '定位方式' }),
-      createSelect(modeOpts, step.selectorMode, (val) => {
+      createGroupedSelectorSelect(step.selectorMode, (val) => {
         step.selectorMode = val;
+        selInput.placeholder = SELECTOR_PLACEHOLDERS[val] || '';
       })
     );
 
     const fSel = document.createElement('label');
     fSel.className = 'field';
-    const selInput = document.createElement('input');
-    selInput.type = 'text';
-    selInput.className = 'mono';
-    selInput.value = step.selector;
-    selInput.placeholder =
-      step.selectorMode === SelectorMode.TEXT
-        ? '按钮文本，如 登录 / 确认'
-        : step.selectorMode === SelectorMode.XPATH
-          ? 'XPath，如 //button[contains(text(),"登录")]'
-          : 'CSS 选择器，如 #username';
-    selInput.addEventListener('input', () => {
-      step.selector = selInput.value;
-    });
-    fSel.append(Object.assign(document.createElement('span'), { textContent: '目标选择器 / 文本' }), selInput);
+    fSel.append(Object.assign(document.createElement('span'), { textContent: '目标选择器 / 语义关键字' }), selInput);
 
     const fVal = document.createElement('label');
     fVal.className = 'field';
@@ -371,7 +542,7 @@ function renderSteps() {
       const dummy = document.createElement('input');
       dummy.type = 'text';
       dummy.disabled = true;
-      dummy.placeholder = step.action === ActionType.CLICK ? '点击操作无需填写值' : '等待元素出现或延时';
+      dummy.placeholder = step.action === ActionType.CLICK ? '点击操作无需填写值' : '等待目标元素或延时';
       fVal.append(Object.assign(document.createElement('span'), { textContent: '值' }), dummy);
     } else {
       const valInput = document.createElement('input');
@@ -381,10 +552,10 @@ function renderSteps() {
         step.action === ActionType.SELECT
           ? '选项 value 或文本'
           : step.action === ActionType.KEYPRESS
-            ? '按键名，如 Enter / Tab / Escape'
+            ? 'Enter / Tab / Escape'
             : step.action === ActionType.SCROLL
-              ? 'bottom / top / 像素值（有选择器时可留空）'
-              : '支持 {{变量}} 及 {{$date}} {{$rand:6}} {{$query:id}}';
+              ? 'bottom / top / 像素值'
+              : '支持 {{变量}} 与 {{$date}} {{$rand:6}}';
       valInput.addEventListener('input', () => {
         step.value = valInput.value;
       });
@@ -404,7 +575,7 @@ function renderSteps() {
       step.delayMs = Math.max(0, Number(delayInput.value) || 0);
     });
     const delayLabel = document.createElement('label');
-    delayLabel.append(document.createTextNode('步后延时(ms)'), delayInput);
+    delayLabel.append(document.createTextNode('延时(ms)'), delayInput);
 
     const timeoutInput = document.createElement('input');
     timeoutInput.type = 'number';
@@ -415,7 +586,7 @@ function renderSteps() {
       step.waitTimeoutMs = Math.max(200, Number(timeoutInput.value) || 200);
     });
     const timeoutLabel = document.createElement('label');
-    timeoutLabel.append(document.createTextNode('等待超时(ms)'), timeoutInput);
+    timeoutLabel.append(document.createTextNode('超时(ms)'), timeoutInput);
 
     const repeatInput = document.createElement('input');
     repeatInput.type = 'number';
@@ -426,7 +597,7 @@ function renderSteps() {
       step.repeatCount = Math.min(50, Math.max(1, Number(repeatInput.value) || 1));
     });
     const repeatLabel = document.createElement('label');
-    repeatLabel.append(document.createTextNode('重复次数'), repeatInput);
+    repeatLabel.append(document.createTextNode('重复'), repeatInput);
 
     const retryInput = document.createElement('input');
     retryInput.type = 'number';
@@ -437,19 +608,17 @@ function renderSteps() {
       step.retryCount = Math.min(20, Math.max(0, Number(retryInput.value) || 0));
     });
     const retryLabel = document.createElement('label');
-    retryLabel.append(document.createTextNode('失败重试'), retryInput);
+    retryLabel.append(document.createTextNode('重试'), retryInput);
 
     const errSelect = createSelect(errorOpts, step.onError || ErrorPolicy.STOP, (val) => {
       step.onError = val;
       step.optional = val === ErrorPolicy.SKIP;
     });
-    errSelect.style.width = 'auto';
     const errLabel = document.createElement('label');
     errLabel.append(document.createTextNode('失败策略'), errSelect);
 
     extra.append(delayLabel, timeoutLabel, repeatLabel, retryLabel, errLabel);
 
-    // Optional Condition <details>
     const details = document.createElement('details');
     details.className = 'cond-box';
     if (step.when?.type && step.when.type !== ConditionType.NONE) {
@@ -459,7 +628,7 @@ function renderSteps() {
     summary.textContent =
       step.when?.type && step.when.type !== ConditionType.NONE
         ? `前置条件：已启用 (${step.when.type})`
-        : '配置前置条件（可选：按表单选择决定是否执行此步）';
+        : '前置条件（可选：按表单值或元素状态决定是否执行此步）';
 
     const condGrid = document.createElement('div');
     condGrid.className = 'cond-grid';
@@ -467,13 +636,13 @@ function renderSteps() {
     const cType = createSelect(condOpts, step.when?.type || ConditionType.NONE, (val) => {
       step.when = { ...(step.when || {}), type: val };
       summary.textContent =
-        val !== ConditionType.NONE ? `前置条件：已启用 (${val})` : '配置前置条件（可选）';
+        val !== ConditionType.NONE ? `前置条件：已启用 (${val})` : '前置条件（可选）';
     });
 
     const cSel = document.createElement('input');
     cSel.type = 'text';
     cSel.className = 'mono';
-    cSel.placeholder = '条件检查的 CSS 选择器，如 #env-select';
+    cSel.placeholder = '条件元素 CSS 或 XPath，如 #env-select';
     cSel.value = step.when?.selector || '';
     cSel.addEventListener('input', () => {
       step.when = { ...(step.when || {}), selector: cSel.value };
@@ -481,7 +650,7 @@ function renderSteps() {
 
     const cVal = document.createElement('input');
     cVal.type = 'text';
-    cVal.placeholder = '期望值或文本（如 staging）';
+    cVal.placeholder = '期望值或文本';
     cVal.value = step.when?.value || '';
     cVal.addEventListener('input', () => {
       step.when = { ...(step.when || {}), value: cVal.value };
@@ -495,25 +664,56 @@ function renderSteps() {
   });
 }
 
+async function renderInspectorLogs(ruleId) {
+  elInspectorLogs.textContent = '';
+  const all = await Store.getLogs();
+  const mine = ruleId ? all.filter((l) => l.ruleId === ruleId).slice(0, 6) : [];
+  if (mine.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'muted-text';
+    empty.textContent = '当前规则暂无执行记录';
+    elInspectorLogs.appendChild(empty);
+    return;
+  }
+  for (const log of mine) {
+    const item = document.createElement('div');
+    item.className = 'mini-log-item';
+    const head = document.createElement('div');
+    head.className = 'mini-log-head';
+    const pill = document.createElement('span');
+    pill.className = `pill ${log.status === RunStatus.SUCCESS ? 'ok' : log.status === RunStatus.FAILED ? 'err' : ''}`;
+    pill.textContent = log.status;
+    const t = document.createElement('span');
+    t.className = 'muted-text';
+    t.textContent = new Date(log.time).toLocaleTimeString('zh-CN', { hour12: false });
+    head.append(pill, t);
+    const sum = document.createElement('div');
+    sum.className = 'mini-log-summary';
+    sum.textContent = log.summary || '-';
+    item.append(head, sum);
+    elInspectorLogs.appendChild(item);
+  }
+}
+
 function bindEditor(rule) {
   draftRule = structuredClone(rule);
   elEditorEmpty.hidden = true;
   elForm.hidden = false;
   elErrors.hidden = true;
 
-  document.getElementById('editor-title').textContent = `编辑规则 · ${draftRule.name}`;
+  document.getElementById('editor-title').textContent = draftRule.name;
+  document.getElementById('editor-meta').textContent = `ID: ${draftRule.id}`;
   document.getElementById('f-enabled').checked = draftRule.enabled;
   document.getElementById('f-name').value = draftRule.name;
   document.getElementById('f-group').value = draftRule.group;
   document.getElementById('f-trigger').value = draftRule.triggerMode;
   document.getElementById('f-cooldown').value = String(draftRule.cooldownMs);
   document.getElementById('f-notes').value = draftRule.notes;
-  document.getElementById('f-match-type').value = draftRule.urlMatch.type;
-  document.getElementById('f-match-pattern').value = draftRule.urlMatch.pattern;
 
+  renderUrlMatches();
   renderVariables();
   renderSteps();
-  runUrlTester();
+  renderInspectorLogs(draftRule.id);
 }
 
 function selectRule(id) {
@@ -526,12 +726,13 @@ function selectRule(id) {
     elEditorEmpty.hidden = false;
     elForm.hidden = true;
     draftRule = null;
+    renderInspectorLogs(null);
   }
 }
 
 async function persistRules() {
   rules = await Store.saveRules(rules);
-  updateGroupSelects();
+  updateStatsAndGroups();
   renderSidebar();
 }
 
@@ -583,10 +784,10 @@ async function renderLogs() {
   }
 }
 
-// Tabs switching
-document.querySelectorAll('.tab').forEach((btn) => {
+// Nav tabs
+document.querySelectorAll('.nav-tab').forEach((btn) => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+    document.querySelectorAll('.nav-tab').forEach((b) => b.classList.remove('active'));
     document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
     btn.classList.add('active');
     document.getElementById(`panel-${btn.dataset.tab}`).classList.add('active');
@@ -594,7 +795,7 @@ document.querySelectorAll('.tab').forEach((btn) => {
   });
 });
 
-// Header settings
+// Topbar settings
 document.getElementById('set-global-enabled').addEventListener('change', async (e) => {
   await Store.saveSettings({ globalEnabled: e.target.checked });
   notify(e.target.checked ? '已启用全局自动执行' : '已暂停全局自动执行');
@@ -604,14 +805,22 @@ document.getElementById('set-show-toast').addEventListener('change', async (e) =
   await Store.saveSettings({ showToast: e.target.checked });
 });
 
-// Search & filter
+// Dynamic token chips click to copy
+document.getElementById('token-chips').addEventListener('click', async (e) => {
+  const chip = e.target.closest('.chip');
+  if (!chip) return;
+  try {
+    await navigator.clipboard.writeText(chip.dataset.token);
+    notify(`已复制 ${chip.dataset.token}`);
+  } catch {
+    notify(`表达式：${chip.dataset.token}`);
+  }
+});
+
+// Search, filter & tester
 elSearch.addEventListener('input', renderSidebar);
 elFilterGroup.addEventListener('change', renderSidebar);
-
-// URL tester
 elTesterInput.addEventListener('input', runUrlTester);
-document.getElementById('f-match-type').addEventListener('change', runUrlTester);
-document.getElementById('f-match-pattern').addEventListener('input', runUrlTester);
 
 // Add rule
 document.getElementById('btn-add-rule').addEventListener('click', async () => {
@@ -619,15 +828,15 @@ document.getElementById('btn-add-rule').addEventListener('click', async () => {
     id: makeId('rule'),
     name: '新建自动化规则',
     group: elFilterGroup.value || '默认分组',
-    urlMatch: { type: MatchType.WILDCARD, pattern: 'http://192.168.*.*/*' },
-    steps: [normalizeStep({ action: ActionType.INPUT, selector: '#username', value: '' })]
+    urlMatches: [{ type: MatchType.IP, pattern: '192.168.3.*:8080', note: '内网实例' }],
+    steps: [normalizeStep({ action: ActionType.INPUT, selectorMode: SelectorMode.PLACEHOLDER, selector: '账号', value: '' })]
   });
   rules.unshift(newRule);
   await persistRules();
   selectRule(newRule.id);
 });
 
-// Templates modal
+// Presets modal
 document.getElementById('btn-add-template').addEventListener('click', () => {
   const list = document.getElementById('template-list');
   list.textContent = '';
@@ -645,14 +854,14 @@ document.getElementById('btn-add-template').addEventListener('click', () => {
     const useBtn = document.createElement('button');
     useBtn.type = 'button';
     useBtn.className = 'btn primary sm';
-    useBtn.textContent = '使用模板';
+    useBtn.textContent = '导入预设';
     useBtn.addEventListener('click', async () => {
       const created = cloneRuleForInstance(tpl, { name: tpl.name });
       rules.unshift(created);
       await persistRules();
       selectRule(created.id);
       elTemplateDialog.close();
-      notify(`已从模板创建「${created.name}」`);
+      notify(`已创建预设「${created.name}」`);
     });
 
     item.append(info, useBtn);
@@ -665,7 +874,13 @@ document.getElementById('btn-close-template').addEventListener('click', () => {
   elTemplateDialog.close();
 });
 
-// Add variable / step
+// Add URL rule / variable / step
+document.getElementById('btn-add-url').addEventListener('click', () => {
+  if (!draftRule) return;
+  draftRule.urlMatches.push(normalizeUrlMatch({ type: MatchType.IP, pattern: '', note: '' }));
+  renderUrlMatches();
+});
+
 document.getElementById('btn-add-var').addEventListener('click', () => {
   if (!draftRule) return;
   draftRule.variables.push({ key: '', value: '', secret: false });
@@ -674,7 +889,9 @@ document.getElementById('btn-add-var').addEventListener('click', () => {
 
 document.getElementById('btn-add-step').addEventListener('click', () => {
   if (!draftRule) return;
-  draftRule.steps.push(normalizeStep({ action: ActionType.CLICK, selectorMode: SelectorMode.TEXT, selector: '' }));
+  draftRule.steps.push(
+    normalizeStep({ action: ActionType.CLICK, selectorMode: SelectorMode.TEXT_CONTAINS, selector: '' })
+  );
   renderSteps();
 });
 
@@ -691,10 +908,6 @@ elForm.addEventListener('submit', async (e) => {
     triggerMode: document.getElementById('f-trigger').value,
     cooldownMs: Number(document.getElementById('f-cooldown').value) || 0,
     notes: document.getElementById('f-notes').value,
-    urlMatch: {
-      type: document.getElementById('f-match-type').value,
-      pattern: document.getElementById('f-match-pattern').value
-    },
     updatedAt: new Date().toISOString()
   });
 
@@ -715,17 +928,17 @@ elForm.addEventListener('submit', async (e) => {
   notify('规则已保存');
 });
 
-// Clone rule for new intranet instance
+// Clone rule
 document.getElementById('btn-clone-rule').addEventListener('click', async () => {
   if (!draftRule) return;
   const copy = cloneRuleForInstance(draftRule);
   rules.unshift(copy);
   await persistRules();
   selectRule(copy.id);
-  notify('已复制规则，请修改目标网址与变量后保存');
+  notify('已复制自动化，修改目标网址或变量后保存即可');
 });
 
-// Delete rule with native <dialog> confirmation
+// Delete rule
 document.getElementById('btn-delete-rule').addEventListener('click', () => {
   if (!draftRule) return;
   document.getElementById('delete-dialog-msg').textContent = `删除「${draftRule.name}」后无法撤销，确定继续吗？`;
@@ -803,6 +1016,7 @@ document.getElementById('btn-refresh-logs').addEventListener('click', renderLogs
 document.getElementById('btn-clear-logs').addEventListener('click', async () => {
   await Store.clearLogs();
   await renderLogs();
+  await renderInspectorLogs(selectedId);
   notify('已清空执行日志');
 });
 
@@ -820,10 +1034,9 @@ async function init() {
   }
 
   rules = await Store.getRules();
-  updateGroupSelects();
+  updateStatsAndGroups();
   renderSidebar();
 
-  // Support quick-create (?newUrl=...) or open recorded rule (?edit=...)
   const params = new URLSearchParams(location.search);
   const editId = params.get('edit');
   if (editId && rules.some((r) => r.id === editId)) {
@@ -834,12 +1047,15 @@ async function init() {
   }
   const newUrl = params.get('newUrl');
   if (newUrl) {
+    const host = (() => {
+      try { return new URL(newUrl).host; } catch { return '当前站点'; }
+    })();
     const created = normalizeRule({
       id: makeId('rule'),
-      name: `规则 · ${new URL(newUrl).host}`,
+      name: `规则 · ${host}`,
       group: '当前站点',
-      urlMatch: { type: MatchType.PREFIX, pattern: newUrl.split('?')[0] },
-      steps: [normalizeStep({ action: ActionType.INPUT, selector: '', value: '' })]
+      urlMatches: [{ type: MatchType.PREFIX, pattern: newUrl.split('?')[0], note: '当前页面' }],
+      steps: [normalizeStep({ action: ActionType.INPUT, selectorMode: SelectorMode.PLACEHOLDER, selector: '', value: '' })]
     });
     rules.unshift(created);
     await persistRules();

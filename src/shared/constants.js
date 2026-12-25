@@ -21,9 +21,11 @@ export class MessageType {
 
 export class MatchType {
   static WILDCARD = 'wildcard';
+  static IP = 'ip';
+  static KEYWORD = 'keyword';
+  static REGEX = 'regex';
   static PREFIX = 'prefix';
   static EXACT = 'exact';
-  static REGEX = 'regex';
 }
 
 export class TriggerMode {
@@ -33,9 +35,9 @@ export class TriggerMode {
 
 export class ActionType {
   static INPUT = 'input';
+  static CLICK = 'click';
   static CHECK = 'check';
   static SELECT = 'select';
-  static CLICK = 'click';
   static KEYPRESS = 'keypress';
   static SCROLL = 'scroll';
   static WAIT = 'wait';
@@ -44,6 +46,12 @@ export class ActionType {
 export class SelectorMode {
   static CSS = 'css';
   static XPATH = 'xpath';
+  static PLACEHOLDER = 'placeholder';
+  static LABEL_AFTER = 'label_after';
+  static TEXT_EXACT = 'text_exact';
+  static TEXT_CONTAINS = 'text_contains';
+  static PARENT_TEXT_BUTTON = 'parent_text_button';
+  // Legacy alias kept for backward compatibility with v1.0/v1.1 rules
   static TEXT = 'text';
 }
 
@@ -88,5 +96,5 @@ export class Limits {
   static DEFAULT_RETRY_INTERVAL_MS = 800;
   static DEFAULT_COOLDOWN_MS = 8000;
   static MAX_AUTO_RELOADS = 2;
-  static SCHEMA_VERSION = 2;
+  static SCHEMA_VERSION = 3;
 }

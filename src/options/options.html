@@ -3,156 +3,205 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AutoFlow 规则管理</title>
+  <title>AutoFlow Enterprise Console</title>
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
-  <header class="app-header">
-    <div class="brand">
-      <img src="../icons/icon-48.png" alt="AutoFlow" width="26" height="26">
-      <div>
-        <h1>AutoFlow</h1>
-        <span class="subtitle">网址规则自动填写与点击控制台</span>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <img src="../icons/icon-48.png" alt="AutoFlow" width="24" height="24">
+        <span class="brand-name">AutoFlow</span>
+        <span class="version-pill">v1.2</span>
       </div>
+      <nav class="nav-tabs" role="tablist">
+        <button class="nav-tab active" data-tab="rules" type="button">自动化规则</button>
+        <button class="nav-tab" data-tab="transfer" type="button">团队导入/导出</button>
+        <button class="nav-tab" data-tab="logs" type="button">执行日志</button>
+      </nav>
     </div>
 
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="rules" type="button">规则配置</button>
-      <button class="tab" data-tab="transfer" type="button">团队导入/导出</button>
-      <button class="tab" data-tab="logs" type="button">执行日志</button>
-    </nav>
-
-    <div class="header-settings">
-      <label class="inline-check">
+    <div class="topbar-right">
+      <span class="stat-pill" id="header-stats">启用 0 / 共 0 条</span>
+      <label class="top-toggle">
         <input type="checkbox" id="set-global-enabled">
         <span>全局启用</span>
       </label>
-      <label class="inline-check">
+      <label class="top-toggle">
         <input type="checkbox" id="set-show-toast">
-        <span>执行提示条</span>
+        <span>页面提示条</span>
       </label>
     </div>
   </header>
 
-  <main class="app-main">
-    <!-- TAB 1: RULES -->
+  <main class="workspace">
+    <!-- TAB 1: WIDESCREEN 3-PANE ENTERPRISE WORKBENCH -->
     <section class="panel active" id="panel-rules">
-      <aside class="sidebar">
-        <div class="sidebar-tools">
-          <input type="search" id="search-rules" placeholder="搜索规则名或网址...">
-          <select id="filter-group">
-            <option value="">全部分组</option>
-          </select>
-          <div class="tool-row">
-            <button class="btn primary" id="btn-add-rule" type="button">+ 新建规则</button>
-            <button class="btn" id="btn-add-template" type="button">场景模板</button>
+      <!-- LEFT PANE: RULE EXPLORER -->
+      <aside class="pane-left">
+        <div class="pane-head">
+          <div class="search-row">
+            <input type="search" id="search-rules" placeholder="搜索规则名、网址或分组...">
+          </div>
+          <div class="filter-row">
+            <select id="filter-group">
+              <option value="">全部分组</option>
+            </select>
+            <button class="btn primary sm" id="btn-add-rule" type="button">+ 新建</button>
+            <button class="btn sm" id="btn-add-template" type="button">内置预设</button>
           </div>
         </div>
-        <div class="rule-cards" id="rule-cards"></div>
+        <div class="rule-list" id="rule-cards"></div>
       </aside>
 
-      <section class="editor-wrap" id="editor-wrap">
+      <!-- CENTER PANE: PRIMARY EDITOR CANVAS -->
+      <section class="pane-center" id="editor-wrap">
         <div class="editor-empty" id="editor-empty">
-          选择左侧规则进行编辑，或点击「新建规则」「场景模板」开始配置。
+          <div class="empty-title">未选择自动化规则</div>
+          <p>在左侧列表选择一条规则，或点击「+ 新建」「内置预设」创建新的网址自动化流程。</p>
         </div>
 
         <form id="rule-form" class="editor-form" hidden>
-          <div class="editor-head">
-            <h2 id="editor-title">编辑规则</h2>
-            <div class="editor-head-actions">
+          <div class="editor-sticky-bar">
+            <div class="editor-title-wrap">
+              <h2 id="editor-title">编辑规则</h2>
+              <span class="dirty-badge" id="editor-meta"></span>
+            </div>
+            <div class="editor-actions">
               <label class="inline-check">
                 <input type="checkbox" id="f-enabled">
-                <span>启用此规则</span>
+                <span>启用</span>
               </label>
-              <button class="btn" id="btn-clone-rule" type="button">复制为新实例</button>
-              <button class="btn danger" id="btn-delete-rule" type="button">删除</button>
-              <button class="btn primary" type="submit">保存规则</button>
+              <button class="btn sm" id="btn-clone-rule" type="button">复制自动化</button>
+              <button class="btn sm danger" id="btn-delete-rule" type="button">删除</button>
+              <button class="btn sm primary" type="submit">保存规则</button>
             </div>
           </div>
 
-          <div class="error-box" id="form-errors" hidden></div>
+          <div class="editor-scroll">
+            <div class="error-box" id="form-errors" hidden></div>
 
-          <div class="card">
-            <h3>基本信息</h3>
-            <div class="grid-3">
-              <label class="field">
-                <span>规则名称</span>
-                <input type="text" id="f-name" required placeholder="例如：测试环境 192.168.3.10 自动登录">
-              </label>
-              <label class="field">
-                <span>项目分组</span>
-                <input type="text" id="f-group" placeholder="例如：内网多实例">
-              </label>
-              <label class="field">
-                <span>触发方式</span>
-                <select id="f-trigger">
-                  <option value="auto">访问匹配时自动执行</option>
-                  <option value="manual">仅在弹窗手动点击执行</option>
-                </select>
-              </label>
-            </div>
-            <div class="grid-2">
-              <label class="field">
-                <span>同页冷却防循环（毫秒）</span>
-                <input type="number" id="f-cooldown" min="0" step="500" value="8000">
-              </label>
-              <label class="field">
-                <span>备注说明</span>
-                <input type="text" id="f-notes" placeholder="可选：记录适用环境、角色或注意事项">
-              </label>
-            </div>
-          </div>
-
-          <div class="card">
-            <h3>网址匹配规则</h3>
-            <div class="grid-match">
-              <label class="field">
-                <span>匹配模式</span>
-                <select id="f-match-type">
-                  <option value="wildcard">通配符 (*)</option>
-                  <option value="prefix">前缀匹配</option>
-                  <option value="exact">精确匹配</option>
-                  <option value="regex">正则表达式</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>网址规则</span>
-                <input type="text" id="f-match-pattern" class="mono" required placeholder="http://192.168.3.*:8080/login*">
-              </label>
-            </div>
-            <div class="tester-row">
-              <input type="text" id="url-tester-input" class="mono" placeholder="输入任意测试网址验证是否命中，例如 http://192.168.3.23:8080/login">
-              <span class="tester-result" id="url-tester-result">等待测试</span>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h3>变量参数（可在步骤中用 <code>{{变量名}}</code> 引用）</h3>
-              <button class="btn sm" id="btn-add-var" type="button">+ 添加变量</button>
-            </div>
-            <div id="vars-list" class="stack-list"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h3>执行步骤（按顺序执行，支持单步条件判断）</h3>
-              <div class="head-btns">
-                <span class="pick-hint" id="editor-pick-hint" hidden></span>
-                <button class="btn sm" id="btn-add-step" type="button">+ 添加步骤</button>
+            <!-- SECTION 1: BASIC -->
+            <section class="section-card">
+              <div class="section-header">
+                <h3>基本信息</h3>
               </div>
-            </div>
-            <div id="steps-list" class="stack-list"></div>
+              <div class="grid-4">
+                <label class="field span-2">
+                  <span>规则名称</span>
+                  <input type="text" id="f-name" required placeholder="例如：测试环境 192.168.3.x 自动登录">
+                </label>
+                <label class="field">
+                  <span>项目分组</span>
+                  <input type="text" id="f-group" placeholder="例如：内网多实例">
+                </label>
+                <label class="field">
+                  <span>触发方式</span>
+                  <select id="f-trigger">
+                    <option value="auto">匹配网址时自动执行</option>
+                    <option value="manual">仅在弹窗手动触发</option>
+                  </select>
+                </label>
+              </div>
+              <div class="grid-4">
+                <label class="field">
+                  <span>防循环冷却 (ms)</span>
+                  <input type="number" id="f-cooldown" min="0" step="500" value="8000">
+                </label>
+                <label class="field span-3">
+                  <span>备注说明</span>
+                  <input type="text" id="f-notes" placeholder="记录适用环境、账号角色或团队协作说明">
+                </label>
+              </div>
+            </section>
+
+            <!-- SECTION 2: MULTI URL RULES -->
+            <section class="section-card">
+              <div class="section-header">
+                <div>
+                  <h3>网址匹配规则</h3>
+                  <span class="section-sub">支持追加多条规则，命中任意一条即触发；支持 IP/网段、正则、关键字、通配符、前缀、精确</span>
+                </div>
+                <button class="btn sm" id="btn-add-url" type="button">+ 追加网址规则</button>
+              </div>
+              <div id="url-matches-list" class="url-rows"></div>
+            </section>
+
+            <!-- SECTION 3: VARIABLES -->
+            <section class="section-card">
+              <div class="section-header">
+                <div>
+                  <h3>变量参数</h3>
+                  <span class="section-sub">在步骤中通过 <code>{{变量名}}</code> 引用，复制规则后只需修改变量即可复用</span>
+                </div>
+                <button class="btn sm" id="btn-add-var" type="button">+ 添加变量</button>
+              </div>
+              <div id="vars-list" class="stack-list"></div>
+            </section>
+
+            <!-- SECTION 4: STEPS -->
+            <section class="section-card">
+              <div class="section-header">
+                <div>
+                  <h3>执行步骤</h3>
+                  <span class="section-sub">支持 CSS / XPath 及语义选择器（Placeholder、Label 后输入框、按钮文本、父层级按钮）</span>
+                </div>
+                <div class="header-right-ops">
+                  <span class="pick-hint" id="editor-pick-hint" hidden></span>
+                  <button class="btn sm primary" id="btn-add-step" type="button">+ 添加步骤</button>
+                </div>
+              </div>
+              <div id="steps-list" class="stack-list"></div>
+            </section>
           </div>
         </form>
       </section>
+
+      <!-- RIGHT PANE: LIVE INSPECTOR & TOOLBOX -->
+      <aside class="pane-right">
+        <div class="inspector-card">
+          <div class="inspector-title">实时网址匹配测试</div>
+          <input type="text" id="url-tester-input" class="mono" placeholder="输入完整网址测试，如 http://192.168.3.23:8080/login">
+          <div class="tester-summary" id="url-tester-result">输入网址后将实时标出命中的规则行</div>
+        </div>
+
+        <div class="inspector-card">
+          <div class="inspector-title">高级选择器速查</div>
+          <ul class="ref-list">
+            <li><strong>Placeholder 含关键字</strong>：填 <code>密码</code> 匹配 placeholder 含「密码」的输入框</li>
+            <li><strong>Label 后输入框</strong>：填 <code>申请人</code> 定位「申请人」标题后的输入框/下拉框</li>
+            <li><strong>按钮文本等于 / 包含</strong>：填 <code>登录</code> 精准或模糊匹配按钮</li>
+            <li><strong>父层级按钮</strong>：填 <code>提交</code> 找内含该文本的父按钮，或 <code>二次确认 &gt;&gt; 确认继续</code> 定位指定容器内按钮</li>
+            <li><strong>IP / 网段匹配</strong>：支持 <code>192.168.3.23</code>、<code>192.168.3.*:8080</code>、<code>192.168.3.0/24</code>、<code>192.168.3.10-192.168.3.50</code></li>
+          </ul>
+        </div>
+
+        <div class="inspector-card">
+          <div class="inspector-title">动态值表达式（点击复制）</div>
+          <div class="token-chips" id="token-chips">
+            <button type="button" class="chip" data-token="{{$date}}">{{$date}}</button>
+            <button type="button" class="chip" data-token="{{$time}}">{{$time}}</button>
+            <button type="button" class="chip" data-token="{{$timestamp}}">{{$timestamp}}</button>
+            <button type="button" class="chip" data-token="{{$rand:6}}">{{$rand:6}}</button>
+            <button type="button" class="chip" data-token="{{$host}}">{{$host}}</button>
+            <button type="button" class="chip" data-token="{{$query:id}}">{{$query:id}}</button>
+          </div>
+        </div>
+
+        <div class="inspector-card">
+          <div class="inspector-title">当前规则近期执行</div>
+          <div id="inspector-logs" class="mini-logs"></div>
+        </div>
+      </aside>
     </section>
 
     <!-- TAB 2: TEAM IMPORT / EXPORT -->
-    <section class="panel" id="panel-transfer">
+    <section class="panel panel-padded" id="panel-transfer">
       <div class="transfer-grid">
-        <div class="card">
-          <h3>导出团队规则 JSON</h3>
+        <div class="section-card">
+          <div class="section-header">
+            <h3>导出团队规则 JSON</h3>
+          </div>
           <div class="field">
             <span>筛选分组</span>
             <select id="export-group">
@@ -166,14 +215,16 @@
               <option value="full">完整导出（包含密码原值，仅限团队内部受控共享）</option>
             </select>
           </div>
-          <div class="tool-row">
+          <div class="btn-row">
             <button class="btn primary" id="btn-export-download" type="button">下载 JSON 文件</button>
             <button class="btn" id="btn-export-copy" type="button">复制到剪贴板</button>
           </div>
         </div>
 
-        <div class="card">
-          <h3>导入规则 JSON</h3>
+        <div class="section-card">
+          <div class="section-header">
+            <h3>导入规则 JSON</h3>
+          </div>
           <div class="field">
             <span>导入策略</span>
             <select id="import-mode">
@@ -185,8 +236,8 @@
             <span>选择文件或直接粘贴 JSON</span>
             <input type="file" id="import-file" accept=".json,application/json">
           </div>
-          <textarea id="import-text" class="mono import-area" rows="8" placeholder='{"schemaVersion": 1, "rules": [...]}'></textarea>
-          <div class="tool-row">
+          <textarea id="import-text" class="mono import-area" rows="10" placeholder='{"schemaVersion": 3, "rules": [...]}'></textarea>
+          <div class="btn-row">
             <button class="btn primary" id="btn-import-run" type="button">执行导入</button>
             <span class="muted-text" id="import-status"></span>
           </div>
@@ -195,11 +246,14 @@
     </section>
 
     <!-- TAB 3: LOGS -->
-    <section class="panel" id="panel-logs">
-      <div class="card">
-        <div class="card-head">
-          <h3>最近执行记录（最多保留 100 条）</h3>
-          <div class="head-btns">
+    <section class="panel panel-padded" id="panel-logs">
+      <div class="section-card">
+        <div class="section-header">
+          <div>
+            <h3>全部执行日志</h3>
+            <span class="section-sub">最多保留最近 100 条执行记录</span>
+          </div>
+          <div class="header-right-ops">
             <button class="btn sm" id="btn-refresh-logs" type="button">刷新</button>
             <button class="btn sm danger" id="btn-clear-logs" type="button">清空日志</button>
           </div>
@@ -223,18 +277,18 @@
     </section>
   </main>
 
-  <!-- Template Dialog -->
+  <!-- Preset Templates Dialog -->
   <dialog id="template-dialog" class="modal">
-    <h3>选择预设场景模板</h3>
+    <h3>选择内置预设规则</h3>
     <div id="template-list" class="template-list"></div>
     <div class="modal-footer">
-      <button class="btn" id="btn-close-template" type="button">取消</button>
+      <button class="btn" id="btn-close-template" type="button">关闭</button>
     </div>
   </dialog>
 
   <!-- Delete Confirm Dialog -->
   <dialog id="delete-dialog" class="modal">
-    <h3>确认删除规则</h3>
+    <h3>确认删除自动化规则</h3>
     <p id="delete-dialog-msg"></p>
     <div class="modal-footer">
       <button class="btn" id="btn-cancel-delete" type="button">取消</button>

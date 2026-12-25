@@ -20,9 +20,11 @@ var MessageType = class {
 };
 var MatchType = class {
   static WILDCARD = "wildcard";
+  static IP = "ip";
+  static KEYWORD = "keyword";
+  static REGEX = "regex";
   static PREFIX = "prefix";
   static EXACT = "exact";
-  static REGEX = "regex";
 };
 var TriggerMode = class {
   static AUTO = "auto";
@@ -30,9 +32,9 @@ var TriggerMode = class {
 };
 var ActionType = class {
   static INPUT = "input";
+  static CLICK = "click";
   static CHECK = "check";
   static SELECT = "select";
-  static CLICK = "click";
   static KEYPRESS = "keypress";
   static SCROLL = "scroll";
   static WAIT = "wait";
@@ -40,6 +42,12 @@ var ActionType = class {
 var SelectorMode = class {
   static CSS = "css";
   static XPATH = "xpath";
+  static PLACEHOLDER = "placeholder";
+  static LABEL_AFTER = "label_after";
+  static TEXT_EXACT = "text_exact";
+  static TEXT_CONTAINS = "text_contains";
+  static PARENT_TEXT_BUTTON = "parent_text_button";
+  // Legacy alias kept for backward compatibility with v1.0/v1.1 rules
   static TEXT = "text";
 };
 var ConditionType = class {
@@ -64,12 +72,78 @@ var Limits = class {
   static DEFAULT_RETRY_INTERVAL_MS = 800;
   static DEFAULT_COOLDOWN_MS = 8e3;
   static MAX_AUTO_RELOADS = 2;
-  static SCHEMA_VERSION = 2;
+  static SCHEMA_VERSION = 3;
 };
 
 // src/shared/matcher.js
 function escapeRegex(str) {
   return str.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+}
+function ipv4ToInt(ip) {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  let num = 0;
+  for (const p of parts) {
+    if (!/^\d{1,3}$/.test(p)) return null;
+    const n = Number(p);
+    if (n < 0 || n > 255) return null;
+    num = num << 8 | n;
+  }
+  return num >>> 0;
+}
+function matchIpPattern(url, rawPattern) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const hostname = parsed.hostname;
+  const urlPort = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+  let ipExpr = rawPattern.trim();
+  let reqPort = null;
+  const portMatch = ipExpr.match(/^(.*):(\d+)$/);
+  if (portMatch) {
+    ipExpr = portMatch[1].trim();
+    reqPort = portMatch[2];
+    if (urlPort !== reqPort) return false;
+  }
+  if (ipExpr.includes("/")) {
+    const [base, prefixStr] = ipExpr.split("/");
+    const baseInt = ipv4ToInt(base);
+    const hostInt = ipv4ToInt(hostname);
+    const prefix = Number(prefixStr);
+    if (baseInt === null || hostInt === null || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
+      return false;
+    }
+    const mask = prefix === 0 ? 0 : ~0 << 32 - prefix >>> 0;
+    return (baseInt & mask) === (hostInt & mask);
+  }
+  if (ipExpr.includes("-")) {
+    const [startIp, endIp] = ipExpr.split("-").map((s) => s.trim());
+    const startInt = ipv4ToInt(startIp);
+    const endInt = ipv4ToInt(endIp);
+    const hostInt = ipv4ToInt(hostname);
+    if (startInt === null || endInt === null || hostInt === null) return false;
+    const lo = Math.min(startInt, endInt);
+    const hi = Math.max(startInt, endInt);
+    return hostInt >= lo && hostInt <= hi;
+  }
+  if (ipExpr.includes("*")) {
+    const expr = "^" + ipExpr.split("*").map(escapeRegex).join("[^.:/]+") + "$";
+    try {
+      return new RegExp(expr).test(hostname);
+    } catch {
+      return false;
+    }
+  }
+  return hostname === ipExpr;
+}
+function matchKeywordPattern(url, rawPattern) {
+  const lowerUrl = url.toLowerCase();
+  const terms = rawPattern.split("&&").map((t) => t.trim().toLowerCase()).filter(Boolean);
+  if (terms.length === 0) return false;
+  return terms.every((term) => lowerUrl.includes(term));
 }
 function matchUrl(url, matchCfg) {
   if (!url || !matchCfg || !matchCfg.pattern) return false;
@@ -80,6 +154,10 @@ function matchUrl(url, matchCfg) {
       return url === pattern;
     case MatchType.PREFIX:
       return url.startsWith(pattern);
+    case MatchType.IP:
+      return matchIpPattern(url, pattern);
+    case MatchType.KEYWORD:
+      return matchKeywordPattern(url, pattern);
     case MatchType.REGEX: {
       try {
         return new RegExp(pattern).test(url);
@@ -98,11 +176,24 @@ function matchUrl(url, matchCfg) {
     }
   }
 }
+function getRuleUrlMatches(rule) {
+  if (Array.isArray(rule?.urlMatches) && rule.urlMatches.length > 0) {
+    return rule.urlMatches;
+  }
+  if (rule?.urlMatch?.pattern) {
+    return [rule.urlMatch];
+  }
+  return [];
+}
+function matchRuleUrl(url, rule) {
+  const list = getRuleUrlMatches(rule);
+  return list.some((m) => matchUrl(url, m));
+}
 function findMatchingRules(url, rules, { onlyEnabled = true } = {}) {
   if (!Array.isArray(rules)) return [];
   return rules.filter((rule) => {
     if (onlyEnabled && !rule.enabled) return false;
-    return matchUrl(url, rule.urlMatch);
+    return matchRuleUrl(url, rule);
   });
 }
 
@@ -111,12 +202,24 @@ function makeId(prefix = "r") {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
 }
+function normalizeUrlMatch(m = {}) {
+  return {
+    id: m.id || makeId("u"),
+    type: Object.values(MatchType).includes(m.type) ? m.type : MatchType.WILDCARD,
+    pattern: String(m.pattern ?? ""),
+    note: String(m.note ?? "")
+  };
+}
 function normalizeStep(step = {}) {
   const onError = Object.values(ErrorPolicy).includes(step.onError) ? step.onError : step.optional ? ErrorPolicy.SKIP : ErrorPolicy.STOP;
+  let selectorMode = Object.values(SelectorMode).includes(step.selectorMode) ? step.selectorMode : SelectorMode.CSS;
+  if (selectorMode === SelectorMode.TEXT) {
+    selectorMode = SelectorMode.TEXT_CONTAINS;
+  }
   return {
     id: step.id || makeId("s"),
     action: Object.values(ActionType).includes(step.action) ? step.action : ActionType.INPUT,
-    selectorMode: Object.values(SelectorMode).includes(step.selectorMode) ? step.selectorMode : SelectorMode.CSS,
+    selectorMode,
     selector: String(step.selector ?? ""),
     value: String(step.value ?? ""),
     checked: Boolean(step.checked ?? true),
@@ -142,6 +245,14 @@ function normalizeVariable(v = {}) {
   };
 }
 function normalizeRule(rule = {}) {
+  let urlMatches = [];
+  if (Array.isArray(rule.urlMatches) && rule.urlMatches.length > 0) {
+    urlMatches = rule.urlMatches.map(normalizeUrlMatch);
+  } else if (rule.urlMatch) {
+    urlMatches = [normalizeUrlMatch(rule.urlMatch)];
+  } else {
+    urlMatches = [normalizeUrlMatch({ type: MatchType.WILDCARD, pattern: "" })];
+  }
   return {
     id: rule.id || makeId("rule"),
     name: String(rule.name ?? "\u672A\u547D\u540D\u89C4\u5219").trim() || "\u672A\u547D\u540D\u89C4\u5219",
@@ -150,9 +261,11 @@ function normalizeRule(rule = {}) {
     enabled: rule.enabled !== false,
     triggerMode: Object.values(TriggerMode).includes(rule.triggerMode) ? rule.triggerMode : TriggerMode.AUTO,
     cooldownMs: Number.isFinite(Number(rule.cooldownMs)) ? Math.max(0, Number(rule.cooldownMs)) : Limits.DEFAULT_COOLDOWN_MS,
+    urlMatches,
+    // Keep legacy urlMatch synced to first entry
     urlMatch: {
-      type: Object.values(MatchType).includes(rule.urlMatch?.type) ? rule.urlMatch.type : MatchType.WILDCARD,
-      pattern: String(rule.urlMatch?.pattern ?? "")
+      type: urlMatches[0].type,
+      pattern: urlMatches[0].pattern
     },
     variables: Array.isArray(rule.variables) ? rule.variables.map(normalizeVariable).filter((v) => v.key) : [],
     steps: Array.isArray(rule.steps) ? rule.steps.map(normalizeStep) : [],

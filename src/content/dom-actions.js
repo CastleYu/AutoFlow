@@ -2,7 +2,13 @@ import { ActionType, ConditionType, ErrorPolicy, SelectorMode } from '../shared/
 import { interpolate } from '../shared/matcher.js';
 
 const CLICKABLE_QUERY =
-  'button, a, input[type="submit"], input[type="button"], [role="button"], label, [role="option"], [role="menuitem"]';
+  'button, a, input[type="submit"], input[type="button"], [role="button"], .ant-btn, .el-button, label, [role="option"], [role="menuitem"]';
+
+const BUTTON_ONLY_QUERY =
+  'button, a, input[type="submit"], input[type="button"], [role="button"], .ant-btn, .el-button';
+
+const FORM_CONTROL_QUERY =
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"]';
 
 export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -29,43 +35,174 @@ function getSearchDocs(rootDoc = document, out = []) {
         getSearchDocs(childDoc, out);
       }
     } catch {
-      // Cross-origin iframe: handled by content script running inside all_frames
+      // Cross-origin iframe handled by all_frames content script
     }
   }
   return out;
 }
 
-function queryInDoc(doc, raw, mode) {
-  if (mode === SelectorMode.TEXT) {
-    const candidates = Array.from(doc.querySelectorAll(CLICKABLE_QUERY)).filter(isVisible);
-    const exact = candidates.find((el) => (el.textContent || el.value || '').trim() === raw);
-    if (exact) return exact;
-    return candidates.find((el) => (el.textContent || el.value || '').trim().includes(raw)) || null;
+function getLabelText(el) {
+  return (el.textContent || el.value || el.getAttribute?.('aria-label') || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function queryByPlaceholder(doc, keyword) {
+  const lower = keyword.toLowerCase();
+  const candidates = Array.from(doc.querySelectorAll('input[placeholder], textarea[placeholder]')).filter(isVisible);
+  const exact = candidates.find((el) => (el.getAttribute('placeholder') || '').trim().toLowerCase() === lower);
+  if (exact) return exact;
+  return (
+    candidates.find((el) => (el.getAttribute('placeholder') || '').toLowerCase().includes(lower)) ||
+    null
+  );
+}
+
+function queryAfterLabel(doc, keyword) {
+  const lower = keyword.toLowerCase();
+
+  // 1. Standard <label> elements (for="id" or wrapped control)
+  const labels = Array.from(doc.querySelectorAll('label')).filter(isVisible);
+  const matchLabel = (pred) => labels.find((lb) => pred(getLabelText(lb).toLowerCase()));
+  const matchedLabel =
+    matchLabel((t) => t === lower || t.replace(/[:：*]+$/, '').trim() === lower) ||
+    matchLabel((t) => t.includes(lower));
+
+  if (matchedLabel) {
+    if (matchedLabel.control && isVisible(matchedLabel.control)) return matchedLabel.control;
+    const forId = matchedLabel.getAttribute('for');
+    if (forId) {
+      const byId = doc.getElementById(forId);
+      if (byId && isVisible(byId)) return byId;
+    }
+    const inner = matchedLabel.querySelector(FORM_CONTROL_QUERY);
+    if (inner && isVisible(inner)) return inner;
   }
 
-  if (mode === SelectorMode.XPATH) {
-    try {
-      const snap = doc.evaluate(raw, doc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
-      let fallback = null;
-      for (let i = 0; i < snap.snapshotLength; i++) {
-        const node = snap.snapshotItem(i);
-        if (node instanceof Element) {
-          if (isVisible(node)) return node;
-          if (!fallback) fallback = node;
-        }
+  // 2. Semantic title/label nodes (AntD / ElementUI / table th/td / dt / span / div)
+  const titleCandidates = Array.from(
+    doc.querySelectorAll('label, th, td, dt, span, div, p, h1, h2, h3, h4, h5, h6')
+  )
+    .filter((el) => isVisible(el) && !el.matches(FORM_CONTROL_QUERY))
+    .map((el) => ({ el, text: getLabelText(el) }))
+    .filter(({ text }) => text.length > 0 && text.length <= 60 && text.toLowerCase().includes(lower))
+    .sort((a, b) => a.text.length - b.text.length);
+
+  for (const { el } of titleCandidates) {
+    // Check immediate sibling or nearest form-row container
+    const container =
+      el.closest('.ant-form-item, .el-form-item, .form-group, .field, tr, li, dl') ||
+      el.parentElement;
+    if (container) {
+      const controls = Array.from(container.querySelectorAll(FORM_CONTROL_QUERY)).filter(isVisible);
+      const after = controls.find(
+        (ctrl) => (el.compareDocumentPosition(ctrl) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+      );
+      if (after) return after;
+      if (controls.length > 0) return controls[0];
+    }
+
+    // Fallback: next visible form control in document order
+    const allControls = Array.from(doc.querySelectorAll(FORM_CONTROL_QUERY)).filter(isVisible);
+    const nextInDoc = allControls.find(
+      (ctrl) => (el.compareDocumentPosition(ctrl) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    );
+    if (nextInDoc) return nextInDoc;
+  }
+
+  return null;
+}
+
+function queryByButtonText(doc, keyword, exactOnly) {
+  const candidates = Array.from(doc.querySelectorAll(CLICKABLE_QUERY)).filter(isVisible);
+  const exact = candidates.find((el) => getLabelText(el) === keyword);
+  if (exact) return exact;
+  if (exactOnly) return null;
+  return candidates.find((el) => getLabelText(el).includes(keyword)) || null;
+}
+
+function queryParentTextButton(doc, raw) {
+  // Syntax A: "父容器文本 >> 按钮文本" (find smallest container with parent text, click button inside)
+  if (raw.includes('>>')) {
+    const [parentText, btnText] = raw.split('>>').map((s) => s.trim());
+    if (parentText) {
+      const containers = Array.from(doc.querySelectorAll('dialog, section, article, tr, li, div, form'))
+        .filter((el) => isVisible(el) && getLabelText(el).includes(parentText))
+        .sort((a, b) => getLabelText(a).length - getLabelText(b).length);
+
+      for (const box of containers) {
+        const btns = Array.from(box.querySelectorAll(BUTTON_ONLY_QUERY)).filter(isVisible);
+        if (btns.length === 0) continue;
+        if (!btnText) return btns[0];
+        const exact = btns.find((b) => getLabelText(b) === btnText);
+        if (exact) return exact;
+        const partial = btns.find((b) => getLabelText(b).includes(btnText));
+        if (partial) return partial;
       }
-      return fallback;
-    } catch {
-      return null;
+    }
+    return null;
+  }
+
+  // Syntax B: "文本" -> find inner text element and climb to its parent button,
+  // OR find smallest container matching text and return its button.
+  const allEls = Array.from(doc.querySelectorAll('*'))
+    .filter((el) => isVisible(el) && getLabelText(el).includes(raw))
+    .sort((a, b) => getLabelText(a).length - getLabelText(b).length);
+
+  for (const el of allEls) {
+    const parentBtn = el.closest(BUTTON_ONLY_QUERY);
+    if (parentBtn && isVisible(parentBtn)) {
+      return parentBtn;
     }
   }
 
-  try {
-    const all = Array.from(doc.querySelectorAll(raw));
-    if (all.length === 0) return null;
-    return all.find(isVisible) || all[0];
-  } catch {
-    return null;
+  for (const el of allEls) {
+    const childBtn = Array.from(el.querySelectorAll(BUTTON_ONLY_QUERY)).find(isVisible);
+    if (childBtn) return childBtn;
+  }
+
+  return null;
+}
+
+function queryInDoc(doc, raw, mode) {
+  switch (mode) {
+    case SelectorMode.PLACEHOLDER:
+      return queryByPlaceholder(doc, raw);
+    case SelectorMode.LABEL_AFTER:
+      return queryAfterLabel(doc, raw);
+    case SelectorMode.TEXT_EXACT:
+      return queryByButtonText(doc, raw, true);
+    case SelectorMode.TEXT_CONTAINS:
+    case SelectorMode.TEXT:
+      return queryByButtonText(doc, raw, false);
+    case SelectorMode.PARENT_TEXT_BUTTON:
+      return queryParentTextButton(doc, raw);
+    case SelectorMode.XPATH: {
+      try {
+        const snap = doc.evaluate(raw, doc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+        let fallback = null;
+        for (let i = 0; i < snap.snapshotLength; i++) {
+          const node = snap.snapshotItem(i);
+          if (node instanceof Element) {
+            if (isVisible(node)) return node;
+            if (!fallback) fallback = node;
+          }
+        }
+        return fallback;
+      } catch {
+        return null;
+      }
+    }
+    case SelectorMode.CSS:
+    default: {
+      try {
+        const all = Array.from(doc.querySelectorAll(raw));
+        if (all.length === 0) return null;
+        return all.find(isVisible) || all[0];
+      } catch {
+        return null;
+      }
+    }
   }
 }
 
@@ -113,7 +250,6 @@ export function waitForTarget(selector, mode, timeoutMs = 5000) {
 function resolveValue(raw, variables = []) {
   const ctx = { url: location.href };
   const first = interpolate(raw, variables, ctx);
-  // Allow variables themselves to embed dynamic tokens like {{$date}}
   return interpolate(first, variables, ctx);
 }
 

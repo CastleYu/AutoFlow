@@ -21,9 +21,11 @@
   };
   var MatchType = class {
     static WILDCARD = "wildcard";
+    static IP = "ip";
+    static KEYWORD = "keyword";
+    static REGEX = "regex";
     static PREFIX = "prefix";
     static EXACT = "exact";
-    static REGEX = "regex";
   };
   var TriggerMode = class {
     static AUTO = "auto";
@@ -31,9 +33,9 @@
   };
   var ActionType = class {
     static INPUT = "input";
+    static CLICK = "click";
     static CHECK = "check";
     static SELECT = "select";
-    static CLICK = "click";
     static KEYPRESS = "keypress";
     static SCROLL = "scroll";
     static WAIT = "wait";
@@ -41,6 +43,12 @@
   var SelectorMode = class {
     static CSS = "css";
     static XPATH = "xpath";
+    static PLACEHOLDER = "placeholder";
+    static LABEL_AFTER = "label_after";
+    static TEXT_EXACT = "text_exact";
+    static TEXT_CONTAINS = "text_contains";
+    static PARENT_TEXT_BUTTON = "parent_text_button";
+    // Legacy alias kept for backward compatibility with v1.0/v1.1 rules
     static TEXT = "text";
   };
   var ConditionType = class {
@@ -71,7 +79,7 @@
     static DEFAULT_RETRY_INTERVAL_MS = 800;
     static DEFAULT_COOLDOWN_MS = 8e3;
     static MAX_AUTO_RELOADS = 2;
-    static SCHEMA_VERSION = 2;
+    static SCHEMA_VERSION = 3;
   };
 
   // src/shared/matcher.js
@@ -122,6 +130,72 @@
     }
     return null;
   }
+  function ipv4ToInt(ip) {
+    const parts = ip.split(".");
+    if (parts.length !== 4) return null;
+    let num = 0;
+    for (const p of parts) {
+      if (!/^\d{1,3}$/.test(p)) return null;
+      const n = Number(p);
+      if (n < 0 || n > 255) return null;
+      num = num << 8 | n;
+    }
+    return num >>> 0;
+  }
+  function matchIpPattern(url, rawPattern) {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return false;
+    }
+    const hostname = parsed.hostname;
+    const urlPort = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+    let ipExpr = rawPattern.trim();
+    let reqPort = null;
+    const portMatch = ipExpr.match(/^(.*):(\d+)$/);
+    if (portMatch) {
+      ipExpr = portMatch[1].trim();
+      reqPort = portMatch[2];
+      if (urlPort !== reqPort) return false;
+    }
+    if (ipExpr.includes("/")) {
+      const [base, prefixStr] = ipExpr.split("/");
+      const baseInt = ipv4ToInt(base);
+      const hostInt = ipv4ToInt(hostname);
+      const prefix = Number(prefixStr);
+      if (baseInt === null || hostInt === null || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
+        return false;
+      }
+      const mask = prefix === 0 ? 0 : ~0 << 32 - prefix >>> 0;
+      return (baseInt & mask) === (hostInt & mask);
+    }
+    if (ipExpr.includes("-")) {
+      const [startIp, endIp] = ipExpr.split("-").map((s) => s.trim());
+      const startInt = ipv4ToInt(startIp);
+      const endInt = ipv4ToInt(endIp);
+      const hostInt = ipv4ToInt(hostname);
+      if (startInt === null || endInt === null || hostInt === null) return false;
+      const lo = Math.min(startInt, endInt);
+      const hi = Math.max(startInt, endInt);
+      return hostInt >= lo && hostInt <= hi;
+    }
+    if (ipExpr.includes("*")) {
+      const expr = "^" + ipExpr.split("*").map(escapeRegex).join("[^.:/]+") + "$";
+      try {
+        return new RegExp(expr).test(hostname);
+      } catch {
+        return false;
+      }
+    }
+    return hostname === ipExpr;
+  }
+  function matchKeywordPattern(url, rawPattern) {
+    const lowerUrl = url.toLowerCase();
+    const terms = rawPattern.split("&&").map((t) => t.trim().toLowerCase()).filter(Boolean);
+    if (terms.length === 0) return false;
+    return terms.every((term) => lowerUrl.includes(term));
+  }
   function matchUrl(url, matchCfg) {
     if (!url || !matchCfg || !matchCfg.pattern) return false;
     const pattern = String(matchCfg.pattern).trim();
@@ -131,6 +205,10 @@
         return url === pattern;
       case MatchType.PREFIX:
         return url.startsWith(pattern);
+      case MatchType.IP:
+        return matchIpPattern(url, pattern);
+      case MatchType.KEYWORD:
+        return matchKeywordPattern(url, pattern);
       case MatchType.REGEX: {
         try {
           return new RegExp(pattern).test(url);
@@ -149,11 +227,24 @@
       }
     }
   }
+  function getRuleUrlMatches(rule) {
+    if (Array.isArray(rule?.urlMatches) && rule.urlMatches.length > 0) {
+      return rule.urlMatches;
+    }
+    if (rule?.urlMatch?.pattern) {
+      return [rule.urlMatch];
+    }
+    return [];
+  }
+  function matchRuleUrl(url, rule) {
+    const list = getRuleUrlMatches(rule);
+    return list.some((m) => matchUrl(url, m));
+  }
   function findMatchingRules(url, rules, { onlyEnabled = true } = {}) {
     if (!Array.isArray(rules)) return [];
     return rules.filter((rule) => {
       if (onlyEnabled && !rule.enabled) return false;
-      return matchUrl(url, rule.urlMatch);
+      return matchRuleUrl(url, rule);
     });
   }
   function interpolate(template, variables = [], ctx = {}) {
@@ -176,12 +267,24 @@
     const rand = Math.random().toString(36).slice(2, 8);
     return `${prefix}_${Date.now().toString(36)}_${rand}`;
   }
+  function normalizeUrlMatch(m = {}) {
+    return {
+      id: m.id || makeId("u"),
+      type: Object.values(MatchType).includes(m.type) ? m.type : MatchType.WILDCARD,
+      pattern: String(m.pattern ?? ""),
+      note: String(m.note ?? "")
+    };
+  }
   function normalizeStep(step = {}) {
     const onError = Object.values(ErrorPolicy).includes(step.onError) ? step.onError : step.optional ? ErrorPolicy.SKIP : ErrorPolicy.STOP;
+    let selectorMode = Object.values(SelectorMode).includes(step.selectorMode) ? step.selectorMode : SelectorMode.CSS;
+    if (selectorMode === SelectorMode.TEXT) {
+      selectorMode = SelectorMode.TEXT_CONTAINS;
+    }
     return {
       id: step.id || makeId("s"),
       action: Object.values(ActionType).includes(step.action) ? step.action : ActionType.INPUT,
-      selectorMode: Object.values(SelectorMode).includes(step.selectorMode) ? step.selectorMode : SelectorMode.CSS,
+      selectorMode,
       selector: String(step.selector ?? ""),
       value: String(step.value ?? ""),
       checked: Boolean(step.checked ?? true),
@@ -207,6 +310,14 @@
     };
   }
   function normalizeRule(rule = {}) {
+    let urlMatches = [];
+    if (Array.isArray(rule.urlMatches) && rule.urlMatches.length > 0) {
+      urlMatches = rule.urlMatches.map(normalizeUrlMatch);
+    } else if (rule.urlMatch) {
+      urlMatches = [normalizeUrlMatch(rule.urlMatch)];
+    } else {
+      urlMatches = [normalizeUrlMatch({ type: MatchType.WILDCARD, pattern: "" })];
+    }
     return {
       id: rule.id || makeId("rule"),
       name: String(rule.name ?? "\u672A\u547D\u540D\u89C4\u5219").trim() || "\u672A\u547D\u540D\u89C4\u5219",
@@ -215,9 +326,11 @@
       enabled: rule.enabled !== false,
       triggerMode: Object.values(TriggerMode).includes(rule.triggerMode) ? rule.triggerMode : TriggerMode.AUTO,
       cooldownMs: Number.isFinite(Number(rule.cooldownMs)) ? Math.max(0, Number(rule.cooldownMs)) : Limits.DEFAULT_COOLDOWN_MS,
+      urlMatches,
+      // Keep legacy urlMatch synced to first entry
       urlMatch: {
-        type: Object.values(MatchType).includes(rule.urlMatch?.type) ? rule.urlMatch.type : MatchType.WILDCARD,
-        pattern: String(rule.urlMatch?.pattern ?? "")
+        type: urlMatches[0].type,
+        pattern: urlMatches[0].pattern
       },
       variables: Array.isArray(rule.variables) ? rule.variables.map(normalizeVariable).filter((v) => v.key) : [],
       steps: Array.isArray(rule.steps) ? rule.steps.map(normalizeStep) : [],
@@ -275,7 +388,9 @@
   };
 
   // src/content/dom-actions.js
-  var CLICKABLE_QUERY = 'button, a, input[type="submit"], input[type="button"], [role="button"], label, [role="option"], [role="menuitem"]';
+  var CLICKABLE_QUERY = 'button, a, input[type="submit"], input[type="button"], [role="button"], .ant-btn, .el-button, label, [role="option"], [role="menuitem"]';
+  var BUTTON_ONLY_QUERY = 'button, a, input[type="submit"], input[type="button"], [role="button"], .ant-btn, .el-button';
+  var FORM_CONTROL_QUERY = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"]';
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
@@ -303,35 +418,128 @@
     }
     return out;
   }
-  function queryInDoc(doc, raw, mode) {
-    if (mode === SelectorMode.TEXT) {
-      const candidates = Array.from(doc.querySelectorAll(CLICKABLE_QUERY)).filter(isVisible);
-      const exact = candidates.find((el) => (el.textContent || el.value || "").trim() === raw);
-      if (exact) return exact;
-      return candidates.find((el) => (el.textContent || el.value || "").trim().includes(raw)) || null;
+  function getLabelText(el) {
+    return (el.textContent || el.value || el.getAttribute?.("aria-label") || "").replace(/\s+/g, " ").trim();
+  }
+  function queryByPlaceholder(doc, keyword) {
+    const lower = keyword.toLowerCase();
+    const candidates = Array.from(doc.querySelectorAll("input[placeholder], textarea[placeholder]")).filter(isVisible);
+    const exact = candidates.find((el) => (el.getAttribute("placeholder") || "").trim().toLowerCase() === lower);
+    if (exact) return exact;
+    return candidates.find((el) => (el.getAttribute("placeholder") || "").toLowerCase().includes(lower)) || null;
+  }
+  function queryAfterLabel(doc, keyword) {
+    const lower = keyword.toLowerCase();
+    const labels = Array.from(doc.querySelectorAll("label")).filter(isVisible);
+    const matchLabel = (pred) => labels.find((lb) => pred(getLabelText(lb).toLowerCase()));
+    const matchedLabel = matchLabel((t) => t === lower || t.replace(/[:：*]+$/, "").trim() === lower) || matchLabel((t) => t.includes(lower));
+    if (matchedLabel) {
+      if (matchedLabel.control && isVisible(matchedLabel.control)) return matchedLabel.control;
+      const forId = matchedLabel.getAttribute("for");
+      if (forId) {
+        const byId = doc.getElementById(forId);
+        if (byId && isVisible(byId)) return byId;
+      }
+      const inner = matchedLabel.querySelector(FORM_CONTROL_QUERY);
+      if (inner && isVisible(inner)) return inner;
     }
-    if (mode === SelectorMode.XPATH) {
-      try {
-        const snap = doc.evaluate(raw, doc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
-        let fallback = null;
-        for (let i = 0; i < snap.snapshotLength; i++) {
-          const node = snap.snapshotItem(i);
-          if (node instanceof Element) {
-            if (isVisible(node)) return node;
-            if (!fallback) fallback = node;
-          }
+    const titleCandidates = Array.from(
+      doc.querySelectorAll("label, th, td, dt, span, div, p, h1, h2, h3, h4, h5, h6")
+    ).filter((el) => isVisible(el) && !el.matches(FORM_CONTROL_QUERY)).map((el) => ({ el, text: getLabelText(el) })).filter(({ text }) => text.length > 0 && text.length <= 60 && text.toLowerCase().includes(lower)).sort((a, b) => a.text.length - b.text.length);
+    for (const { el } of titleCandidates) {
+      const container = el.closest(".ant-form-item, .el-form-item, .form-group, .field, tr, li, dl") || el.parentElement;
+      if (container) {
+        const controls = Array.from(container.querySelectorAll(FORM_CONTROL_QUERY)).filter(isVisible);
+        const after = controls.find(
+          (ctrl) => (el.compareDocumentPosition(ctrl) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+        );
+        if (after) return after;
+        if (controls.length > 0) return controls[0];
+      }
+      const allControls = Array.from(doc.querySelectorAll(FORM_CONTROL_QUERY)).filter(isVisible);
+      const nextInDoc = allControls.find(
+        (ctrl) => (el.compareDocumentPosition(ctrl) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+      );
+      if (nextInDoc) return nextInDoc;
+    }
+    return null;
+  }
+  function queryByButtonText(doc, keyword, exactOnly) {
+    const candidates = Array.from(doc.querySelectorAll(CLICKABLE_QUERY)).filter(isVisible);
+    const exact = candidates.find((el) => getLabelText(el) === keyword);
+    if (exact) return exact;
+    if (exactOnly) return null;
+    return candidates.find((el) => getLabelText(el).includes(keyword)) || null;
+  }
+  function queryParentTextButton(doc, raw) {
+    if (raw.includes(">>")) {
+      const [parentText, btnText] = raw.split(">>").map((s) => s.trim());
+      if (parentText) {
+        const containers = Array.from(doc.querySelectorAll("dialog, section, article, tr, li, div, form")).filter((el) => isVisible(el) && getLabelText(el).includes(parentText)).sort((a, b) => getLabelText(a).length - getLabelText(b).length);
+        for (const box of containers) {
+          const btns = Array.from(box.querySelectorAll(BUTTON_ONLY_QUERY)).filter(isVisible);
+          if (btns.length === 0) continue;
+          if (!btnText) return btns[0];
+          const exact = btns.find((b) => getLabelText(b) === btnText);
+          if (exact) return exact;
+          const partial = btns.find((b) => getLabelText(b).includes(btnText));
+          if (partial) return partial;
         }
-        return fallback;
-      } catch {
-        return null;
+      }
+      return null;
+    }
+    const allEls = Array.from(doc.querySelectorAll("*")).filter((el) => isVisible(el) && getLabelText(el).includes(raw)).sort((a, b) => getLabelText(a).length - getLabelText(b).length);
+    for (const el of allEls) {
+      const parentBtn = el.closest(BUTTON_ONLY_QUERY);
+      if (parentBtn && isVisible(parentBtn)) {
+        return parentBtn;
       }
     }
-    try {
-      const all = Array.from(doc.querySelectorAll(raw));
-      if (all.length === 0) return null;
-      return all.find(isVisible) || all[0];
-    } catch {
-      return null;
+    for (const el of allEls) {
+      const childBtn = Array.from(el.querySelectorAll(BUTTON_ONLY_QUERY)).find(isVisible);
+      if (childBtn) return childBtn;
+    }
+    return null;
+  }
+  function queryInDoc(doc, raw, mode) {
+    switch (mode) {
+      case SelectorMode.PLACEHOLDER:
+        return queryByPlaceholder(doc, raw);
+      case SelectorMode.LABEL_AFTER:
+        return queryAfterLabel(doc, raw);
+      case SelectorMode.TEXT_EXACT:
+        return queryByButtonText(doc, raw, true);
+      case SelectorMode.TEXT_CONTAINS:
+      case SelectorMode.TEXT:
+        return queryByButtonText(doc, raw, false);
+      case SelectorMode.PARENT_TEXT_BUTTON:
+        return queryParentTextButton(doc, raw);
+      case SelectorMode.XPATH: {
+        try {
+          const snap = doc.evaluate(raw, doc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+          let fallback = null;
+          for (let i = 0; i < snap.snapshotLength; i++) {
+            const node = snap.snapshotItem(i);
+            if (node instanceof Element) {
+              if (isVisible(node)) return node;
+              if (!fallback) fallback = node;
+            }
+          }
+          return fallback;
+        } catch {
+          return null;
+        }
+      }
+      case SelectorMode.CSS:
+      default: {
+        try {
+          const all = Array.from(doc.querySelectorAll(raw));
+          if (all.length === 0) return null;
+          return all.find(isVisible) || all[0];
+        } catch {
+          return null;
+        }
+      }
     }
   }
   function queryTarget(selector, mode = SelectorMode.CSS) {

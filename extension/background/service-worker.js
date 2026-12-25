@@ -20,9 +20,11 @@ var MessageType = class {
 };
 var MatchType = class {
   static WILDCARD = "wildcard";
+  static IP = "ip";
+  static KEYWORD = "keyword";
+  static REGEX = "regex";
   static PREFIX = "prefix";
   static EXACT = "exact";
-  static REGEX = "regex";
 };
 var TriggerMode = class {
   static AUTO = "auto";
@@ -30,9 +32,9 @@ var TriggerMode = class {
 };
 var ActionType = class {
   static INPUT = "input";
+  static CLICK = "click";
   static CHECK = "check";
   static SELECT = "select";
-  static CLICK = "click";
   static KEYPRESS = "keypress";
   static SCROLL = "scroll";
   static WAIT = "wait";
@@ -40,6 +42,12 @@ var ActionType = class {
 var SelectorMode = class {
   static CSS = "css";
   static XPATH = "xpath";
+  static PLACEHOLDER = "placeholder";
+  static LABEL_AFTER = "label_after";
+  static TEXT_EXACT = "text_exact";
+  static TEXT_CONTAINS = "text_contains";
+  static PARENT_TEXT_BUTTON = "parent_text_button";
+  // Legacy alias kept for backward compatibility with v1.0/v1.1 rules
   static TEXT = "text";
 };
 var ConditionType = class {
@@ -64,12 +72,78 @@ var Limits = class {
   static DEFAULT_RETRY_INTERVAL_MS = 800;
   static DEFAULT_COOLDOWN_MS = 8e3;
   static MAX_AUTO_RELOADS = 2;
-  static SCHEMA_VERSION = 2;
+  static SCHEMA_VERSION = 3;
 };
 
 // src/shared/matcher.js
 function escapeRegex(str) {
   return str.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+}
+function ipv4ToInt(ip) {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  let num = 0;
+  for (const p of parts) {
+    if (!/^\d{1,3}$/.test(p)) return null;
+    const n = Number(p);
+    if (n < 0 || n > 255) return null;
+    num = num << 8 | n;
+  }
+  return num >>> 0;
+}
+function matchIpPattern(url, rawPattern) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const hostname = parsed.hostname;
+  const urlPort = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+  let ipExpr = rawPattern.trim();
+  let reqPort = null;
+  const portMatch = ipExpr.match(/^(.*):(\d+)$/);
+  if (portMatch) {
+    ipExpr = portMatch[1].trim();
+    reqPort = portMatch[2];
+    if (urlPort !== reqPort) return false;
+  }
+  if (ipExpr.includes("/")) {
+    const [base, prefixStr] = ipExpr.split("/");
+    const baseInt = ipv4ToInt(base);
+    const hostInt = ipv4ToInt(hostname);
+    const prefix = Number(prefixStr);
+    if (baseInt === null || hostInt === null || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
+      return false;
+    }
+    const mask = prefix === 0 ? 0 : ~0 << 32 - prefix >>> 0;
+    return (baseInt & mask) === (hostInt & mask);
+  }
+  if (ipExpr.includes("-")) {
+    const [startIp, endIp] = ipExpr.split("-").map((s) => s.trim());
+    const startInt = ipv4ToInt(startIp);
+    const endInt = ipv4ToInt(endIp);
+    const hostInt = ipv4ToInt(hostname);
+    if (startInt === null || endInt === null || hostInt === null) return false;
+    const lo = Math.min(startInt, endInt);
+    const hi = Math.max(startInt, endInt);
+    return hostInt >= lo && hostInt <= hi;
+  }
+  if (ipExpr.includes("*")) {
+    const expr = "^" + ipExpr.split("*").map(escapeRegex).join("[^.:/]+") + "$";
+    try {
+      return new RegExp(expr).test(hostname);
+    } catch {
+      return false;
+    }
+  }
+  return hostname === ipExpr;
+}
+function matchKeywordPattern(url, rawPattern) {
+  const lowerUrl = url.toLowerCase();
+  const terms = rawPattern.split("&&").map((t) => t.trim().toLowerCase()).filter(Boolean);
+  if (terms.length === 0) return false;
+  return terms.every((term) => lowerUrl.includes(term));
 }
 function matchUrl(url, matchCfg) {
   if (!url || !matchCfg || !matchCfg.pattern) return false;
@@ -80,6 +154,10 @@ function matchUrl(url, matchCfg) {
       return url === pattern;
     case MatchType.PREFIX:
       return url.startsWith(pattern);
+    case MatchType.IP:
+      return matchIpPattern(url, pattern);
+    case MatchType.KEYWORD:
+      return matchKeywordPattern(url, pattern);
     case MatchType.REGEX: {
       try {
         return new RegExp(pattern).test(url);
@@ -98,11 +176,24 @@ function matchUrl(url, matchCfg) {
     }
   }
 }
+function getRuleUrlMatches(rule) {
+  if (Array.isArray(rule?.urlMatches) && rule.urlMatches.length > 0) {
+    return rule.urlMatches;
+  }
+  if (rule?.urlMatch?.pattern) {
+    return [rule.urlMatch];
+  }
+  return [];
+}
+function matchRuleUrl(url, rule) {
+  const list = getRuleUrlMatches(rule);
+  return list.some((m) => matchUrl(url, m));
+}
 function findMatchingRules(url, rules, { onlyEnabled = true } = {}) {
   if (!Array.isArray(rules)) return [];
   return rules.filter((rule) => {
     if (onlyEnabled && !rule.enabled) return false;
-    return matchUrl(url, rule.urlMatch);
+    return matchRuleUrl(url, rule);
   });
 }
 
@@ -111,12 +202,24 @@ function makeId(prefix = "r") {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
 }
+function normalizeUrlMatch(m = {}) {
+  return {
+    id: m.id || makeId("u"),
+    type: Object.values(MatchType).includes(m.type) ? m.type : MatchType.WILDCARD,
+    pattern: String(m.pattern ?? ""),
+    note: String(m.note ?? "")
+  };
+}
 function normalizeStep(step = {}) {
   const onError = Object.values(ErrorPolicy).includes(step.onError) ? step.onError : step.optional ? ErrorPolicy.SKIP : ErrorPolicy.STOP;
+  let selectorMode = Object.values(SelectorMode).includes(step.selectorMode) ? step.selectorMode : SelectorMode.CSS;
+  if (selectorMode === SelectorMode.TEXT) {
+    selectorMode = SelectorMode.TEXT_CONTAINS;
+  }
   return {
     id: step.id || makeId("s"),
     action: Object.values(ActionType).includes(step.action) ? step.action : ActionType.INPUT,
-    selectorMode: Object.values(SelectorMode).includes(step.selectorMode) ? step.selectorMode : SelectorMode.CSS,
+    selectorMode,
     selector: String(step.selector ?? ""),
     value: String(step.value ?? ""),
     checked: Boolean(step.checked ?? true),
@@ -142,6 +245,14 @@ function normalizeVariable(v = {}) {
   };
 }
 function normalizeRule(rule = {}) {
+  let urlMatches = [];
+  if (Array.isArray(rule.urlMatches) && rule.urlMatches.length > 0) {
+    urlMatches = rule.urlMatches.map(normalizeUrlMatch);
+  } else if (rule.urlMatch) {
+    urlMatches = [normalizeUrlMatch(rule.urlMatch)];
+  } else {
+    urlMatches = [normalizeUrlMatch({ type: MatchType.WILDCARD, pattern: "" })];
+  }
   return {
     id: rule.id || makeId("rule"),
     name: String(rule.name ?? "\u672A\u547D\u540D\u89C4\u5219").trim() || "\u672A\u547D\u540D\u89C4\u5219",
@@ -150,9 +261,11 @@ function normalizeRule(rule = {}) {
     enabled: rule.enabled !== false,
     triggerMode: Object.values(TriggerMode).includes(rule.triggerMode) ? rule.triggerMode : TriggerMode.AUTO,
     cooldownMs: Number.isFinite(Number(rule.cooldownMs)) ? Math.max(0, Number(rule.cooldownMs)) : Limits.DEFAULT_COOLDOWN_MS,
+    urlMatches,
+    // Keep legacy urlMatch synced to first entry
     urlMatch: {
-      type: Object.values(MatchType).includes(rule.urlMatch?.type) ? rule.urlMatch.type : MatchType.WILDCARD,
-      pattern: String(rule.urlMatch?.pattern ?? "")
+      type: urlMatches[0].type,
+      pattern: urlMatches[0].pattern
     },
     variables: Array.isArray(rule.variables) ? rule.variables.map(normalizeVariable).filter((v) => v.key) : [],
     steps: Array.isArray(rule.steps) ? rule.steps.map(normalizeStep) : [],
@@ -164,16 +277,16 @@ function createScenarioTemplates() {
   return [
     normalizeRule({
       id: "tpl_intranet_login",
-      name: "\u5185\u7F51\u6D4B\u8BD5\u73AF\u5883 A - \u81EA\u52A8\u767B\u5F55",
+      name: "\u5185\u7F51\u591A\u5B9E\u4F8B\u767B\u5F55\u6A21\u677F\uFF08IP \u7F51\u6BB5 + \u8BED\u4E49\u5B9A\u4F4D\uFF09",
       group: "\u5185\u7F51\u591A\u5B9E\u4F8B",
-      notes: "\u590D\u5236\u6B64\u89C4\u5219\u5E76\u4FEE\u6539 IP \u4E0E\u53D8\u91CF\u5373\u53EF\u5FEB\u901F\u9002\u914D\u540C\u9879\u76EE\u5176\u4ED6\u5B9E\u4F8B",
+      notes: "\u652F\u6301\u8FFD\u52A0\u591A\u4E2A\u5185\u7F51 IP/\u7F51\u6BB5\u89C4\u5219\uFF0C\u4F7F\u7528 placeholder \u4E0E\u6309\u94AE\u6587\u672C\u7CBE\u51C6\u767B\u5F55\uFF0C\u590D\u5236\u5373\u53EF\u9002\u914D\u4E0D\u540C\u5BC6\u7801\u5B9E\u4F8B",
       enabled: true,
       triggerMode: TriggerMode.AUTO,
       cooldownMs: 1e4,
-      urlMatch: {
-        type: MatchType.WILDCARD,
-        pattern: "http://192.168.*.*/login*"
-      },
+      urlMatches: [
+        { type: MatchType.IP, pattern: "192.168.3.0/24:8080", note: "\u6D4B\u8BD5\u7F51\u6BB5 A" },
+        { type: MatchType.KEYWORD, pattern: "login && admin", note: "\u540E\u53F0\u767B\u5F55\u5173\u952E\u5B57" }
+      ],
       variables: [
         { key: "username", value: "admin", secret: false },
         { key: "password", value: "demo-pass-123", secret: true }
@@ -181,8 +294,8 @@ function createScenarioTemplates() {
       steps: [
         {
           action: ActionType.INPUT,
-          selectorMode: SelectorMode.CSS,
-          selector: '#username, input[name="username"]',
+          selectorMode: SelectorMode.PLACEHOLDER,
+          selector: "\u8D26\u53F7",
           value: "{{username}}",
           delayMs: 80,
           retryCount: 2,
@@ -190,14 +303,14 @@ function createScenarioTemplates() {
         },
         {
           action: ActionType.INPUT,
-          selectorMode: SelectorMode.CSS,
-          selector: '#password, input[type="password"]',
+          selectorMode: SelectorMode.PLACEHOLDER,
+          selector: "\u5BC6\u7801",
           value: "{{password}}",
           delayMs: 80
         },
         {
           action: ActionType.CLICK,
-          selectorMode: SelectorMode.TEXT,
+          selectorMode: SelectorMode.TEXT_EXACT,
           selector: "\u767B\u5F55",
           delayMs: 150,
           when: {
@@ -210,16 +323,16 @@ function createScenarioTemplates() {
     }),
     normalizeRule({
       id: "tpl_conditional_form",
-      name: "\u5DE5\u5355\u8868\u5355\u6761\u4EF6\u586B\u5199\u4E0E\u81EA\u52A8\u786E\u8BA4",
+      name: "\u6761\u4EF6\u8868\u5355\u81EA\u52A8\u586B\u5199\u4E0E\u5F39\u7A97\u786E\u8BA4\u6A21\u677F",
       group: "\u8868\u5355\u81EA\u52A8\u5316",
-      notes: "\u652F\u6301\u52A8\u6001\u65E5\u671F {{$date}}\u3001\u6761\u4EF6\u52FE\u9009\u5907\u4EFD\u4E0E\u81EA\u52A8\u70B9\u51FB\u4E8C\u6B21\u786E\u8BA4\u5F39\u7A97",
+      notes: "\u4F7F\u7528\u300CLabel \u540E\u8F93\u5165\u6846\u300D\u300C\u7236\u5C42\u7EA7\u6309\u94AE\u300D\u53CA\u524D\u7F6E\u6761\u4EF6\u81EA\u52A8\u5B8C\u6210\u5DE5\u5355\u586B\u5199\u4E0E\u4E8C\u6B21\u786E\u8BA4",
       enabled: true,
       triggerMode: TriggerMode.AUTO,
       cooldownMs: 6e3,
-      urlMatch: {
-        type: MatchType.WILDCARD,
-        pattern: "*://*/forms/*"
-      },
+      urlMatches: [
+        { type: MatchType.WILDCARD, pattern: "*://*/forms/*", note: "\u8868\u5355\u8DEF\u5F84\u901A\u914D" },
+        { type: MatchType.REGEX, pattern: "^https?://.*(ticket|approval).*", note: "\u5BA1\u6279\u5355\u6B63\u5219" }
+      ],
       variables: [
         { key: "applicant", value: "\u5F20\u5DE5", secret: false },
         { key: "reason", value: "\u5E38\u89C4\u7248\u672C\u53D1\u5E03\u540C\u6B65 ({{$date}})", secret: false }
@@ -227,15 +340,15 @@ function createScenarioTemplates() {
       steps: [
         {
           action: ActionType.INPUT,
-          selectorMode: SelectorMode.CSS,
-          selector: "#applicant",
+          selectorMode: SelectorMode.LABEL_AFTER,
+          selector: "\u7533\u8BF7\u4EBA",
           value: "{{applicant}}",
           delayMs: 80
         },
         {
           action: ActionType.SELECT,
-          selectorMode: SelectorMode.CSS,
-          selector: "#env-select",
+          selectorMode: SelectorMode.LABEL_AFTER,
+          selector: "\u53D1\u5E03\u73AF\u5883",
           value: "staging",
           delayMs: 100
         },
@@ -253,14 +366,14 @@ function createScenarioTemplates() {
         },
         {
           action: ActionType.INPUT,
-          selectorMode: SelectorMode.CSS,
-          selector: "#reason",
+          selectorMode: SelectorMode.LABEL_AFTER,
+          selector: "\u53D8\u66F4\u8BF4\u660E",
           value: "{{reason}}",
           delayMs: 80
         },
         {
           action: ActionType.CLICK,
-          selectorMode: SelectorMode.TEXT,
+          selectorMode: SelectorMode.PARENT_TEXT_BUTTON,
           selector: "\u63D0\u4EA4\u5BA1\u6838",
           delayMs: 150
         },
@@ -274,8 +387,8 @@ function createScenarioTemplates() {
         },
         {
           action: ActionType.CLICK,
-          selectorMode: SelectorMode.TEXT,
-          selector: "\u786E\u8BA4\u7EE7\u7EED",
+          selectorMode: SelectorMode.PARENT_TEXT_BUTTON,
+          selector: "\u4E8C\u6B21\u786E\u8BA4 >> \u786E\u8BA4\u7EE7\u7EED",
           delayMs: 120,
           onError: ErrorPolicy.SKIP,
           when: {
