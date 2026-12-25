@@ -1,0 +1,352 @@
+// src/shared/constants.js
+var StorageKey = class {
+  static RULES = "af_rules";
+  static SETTINGS = "af_settings";
+  static LOGS = "af_logs";
+  static LAST_PICK = "af_last_pick";
+};
+var MessageType = class {
+  static GET_STATE = "af:get_state";
+  static RUN_RULE = "af:run_rule";
+  static RUN_MATCHED = "af:run_matched";
+  static START_PICKER = "af:start_picker";
+  static ELEMENT_PICKED = "af:element_picked";
+  static START_RECORDER = "af:start_recorder";
+  static STOP_RECORDER = "af:stop_recorder";
+  static SAVE_RECORDED_RULE = "af:save_recorded_rule";
+  static PAUSE_PAGE = "af:pause_page";
+  static RECORD_LOG = "af:record_log";
+  static UPDATE_BADGE = "af:update_badge";
+};
+var MatchType = class {
+  static WILDCARD = "wildcard";
+  static PREFIX = "prefix";
+  static EXACT = "exact";
+  static REGEX = "regex";
+};
+var TriggerMode = class {
+  static AUTO = "auto";
+  static MANUAL = "manual";
+};
+var ActionType = class {
+  static INPUT = "input";
+  static CHECK = "check";
+  static SELECT = "select";
+  static CLICK = "click";
+  static KEYPRESS = "keypress";
+  static SCROLL = "scroll";
+  static WAIT = "wait";
+};
+var SelectorMode = class {
+  static CSS = "css";
+  static XPATH = "xpath";
+  static TEXT = "text";
+};
+var ConditionType = class {
+  static NONE = "none";
+  static EXISTS = "exists";
+  static NOT_EXISTS = "not_exists";
+  static VALUE_EQUALS = "value_equals";
+  static VALUE_CONTAINS = "value_contains";
+  static CHECKED = "checked";
+  static UNCHECKED = "unchecked";
+  static TEXT_CONTAINS = "text_contains";
+};
+var ErrorPolicy = class {
+  static STOP = "stop";
+  static SKIP = "skip";
+  static RELOAD = "reload";
+};
+var Limits = class {
+  static MAX_LOGS = 100;
+  static DEFAULT_WAIT_MS = 5e3;
+  static DEFAULT_STEP_DELAY_MS = 120;
+  static DEFAULT_RETRY_INTERVAL_MS = 800;
+  static DEFAULT_COOLDOWN_MS = 8e3;
+  static MAX_AUTO_RELOADS = 2;
+  static SCHEMA_VERSION = 2;
+};
+
+// src/shared/matcher.js
+function escapeRegex(str) {
+  return str.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+}
+function matchUrl(url, matchCfg) {
+  if (!url || !matchCfg || !matchCfg.pattern) return false;
+  const pattern = String(matchCfg.pattern).trim();
+  if (!pattern) return false;
+  switch (matchCfg.type) {
+    case MatchType.EXACT:
+      return url === pattern;
+    case MatchType.PREFIX:
+      return url.startsWith(pattern);
+    case MatchType.REGEX: {
+      try {
+        return new RegExp(pattern).test(url);
+      } catch {
+        return false;
+      }
+    }
+    case MatchType.WILDCARD:
+    default: {
+      const expr = "^" + pattern.split("*").map(escapeRegex).join(".*") + "$";
+      try {
+        return new RegExp(expr).test(url);
+      } catch {
+        return false;
+      }
+    }
+  }
+}
+function findMatchingRules(url, rules, { onlyEnabled = true } = {}) {
+  if (!Array.isArray(rules)) return [];
+  return rules.filter((rule) => {
+    if (onlyEnabled && !rule.enabled) return false;
+    return matchUrl(url, rule.urlMatch);
+  });
+}
+
+// src/shared/schema.js
+function makeId(prefix = "r") {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}_${Date.now().toString(36)}_${rand}`;
+}
+function normalizeStep(step = {}) {
+  const onError = Object.values(ErrorPolicy).includes(step.onError) ? step.onError : step.optional ? ErrorPolicy.SKIP : ErrorPolicy.STOP;
+  return {
+    id: step.id || makeId("s"),
+    action: Object.values(ActionType).includes(step.action) ? step.action : ActionType.INPUT,
+    selectorMode: Object.values(SelectorMode).includes(step.selectorMode) ? step.selectorMode : SelectorMode.CSS,
+    selector: String(step.selector ?? ""),
+    value: String(step.value ?? ""),
+    checked: Boolean(step.checked ?? true),
+    delayMs: Number.isFinite(Number(step.delayMs)) ? Math.max(0, Number(step.delayMs)) : Limits.DEFAULT_STEP_DELAY_MS,
+    waitTimeoutMs: Number.isFinite(Number(step.waitTimeoutMs)) ? Math.max(200, Number(step.waitTimeoutMs)) : Limits.DEFAULT_WAIT_MS,
+    repeatCount: Number.isFinite(Number(step.repeatCount)) ? Math.min(50, Math.max(1, Math.floor(Number(step.repeatCount)))) : 1,
+    retryCount: Number.isFinite(Number(step.retryCount)) ? Math.min(20, Math.max(0, Math.floor(Number(step.retryCount)))) : 0,
+    retryIntervalMs: Number.isFinite(Number(step.retryIntervalMs)) ? Math.max(100, Number(step.retryIntervalMs)) : Limits.DEFAULT_RETRY_INTERVAL_MS,
+    onError,
+    optional: onError === ErrorPolicy.SKIP,
+    when: {
+      type: Object.values(ConditionType).includes(step.when?.type) ? step.when.type : ConditionType.NONE,
+      selector: String(step.when?.selector ?? ""),
+      value: String(step.when?.value ?? "")
+    }
+  };
+}
+function normalizeVariable(v = {}) {
+  return {
+    key: String(v.key ?? "").trim(),
+    value: String(v.value ?? ""),
+    secret: Boolean(v.secret)
+  };
+}
+function normalizeRule(rule = {}) {
+  return {
+    id: rule.id || makeId("rule"),
+    name: String(rule.name ?? "\u672A\u547D\u540D\u89C4\u5219").trim() || "\u672A\u547D\u540D\u89C4\u5219",
+    group: String(rule.group ?? "\u9ED8\u8BA4\u5206\u7EC4").trim() || "\u9ED8\u8BA4\u5206\u7EC4",
+    notes: String(rule.notes ?? ""),
+    enabled: rule.enabled !== false,
+    triggerMode: Object.values(TriggerMode).includes(rule.triggerMode) ? rule.triggerMode : TriggerMode.AUTO,
+    cooldownMs: Number.isFinite(Number(rule.cooldownMs)) ? Math.max(0, Number(rule.cooldownMs)) : Limits.DEFAULT_COOLDOWN_MS,
+    urlMatch: {
+      type: Object.values(MatchType).includes(rule.urlMatch?.type) ? rule.urlMatch.type : MatchType.WILDCARD,
+      pattern: String(rule.urlMatch?.pattern ?? "")
+    },
+    variables: Array.isArray(rule.variables) ? rule.variables.map(normalizeVariable).filter((v) => v.key) : [],
+    steps: Array.isArray(rule.steps) ? rule.steps.map(normalizeStep) : [],
+    updatedAt: rule.updatedAt || (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+var OPTIONAL_SELECTOR_ACTIONS = /* @__PURE__ */ new Set([ActionType.WAIT, ActionType.SCROLL, ActionType.KEYPRESS]);
+
+// src/shared/storage.js
+var DEFAULT_SETTINGS = Object.freeze({
+  globalEnabled: true,
+  showToast: true
+});
+var Store = class _Store {
+  static async getRules() {
+    const data = await chrome.storage.local.get(StorageKey.RULES);
+    const list = data[StorageKey.RULES];
+    return Array.isArray(list) ? list.map(normalizeRule) : [];
+  }
+  static async saveRules(rules) {
+    const normalized = rules.map(normalizeRule);
+    await chrome.storage.local.set({ [StorageKey.RULES]: normalized });
+    return normalized;
+  }
+  static async getSettings() {
+    const data = await chrome.storage.local.get(StorageKey.SETTINGS);
+    return { ...DEFAULT_SETTINGS, ...data[StorageKey.SETTINGS] || {} };
+  }
+  static async saveSettings(patch) {
+    const current = await _Store.getSettings();
+    const next = { ...current, ...patch };
+    await chrome.storage.local.set({ [StorageKey.SETTINGS]: next });
+    return next;
+  }
+  static async getLogs() {
+    const data = await chrome.storage.local.get(StorageKey.LOGS);
+    return Array.isArray(data[StorageKey.LOGS]) ? data[StorageKey.LOGS] : [];
+  }
+  static async appendLog(entry) {
+    const logs = await _Store.getLogs();
+    const next = [entry, ...logs].slice(0, Limits.MAX_LOGS);
+    await chrome.storage.local.set({ [StorageKey.LOGS]: next });
+    return next;
+  }
+  static async clearLogs() {
+    await chrome.storage.local.set({ [StorageKey.LOGS]: [] });
+  }
+  static async setLastPick(pick) {
+    await chrome.storage.local.set({ [StorageKey.LAST_PICK]: pick });
+  }
+  static async getLastPick() {
+    const data = await chrome.storage.local.get(StorageKey.LAST_PICK);
+    return data[StorageKey.LAST_PICK] || null;
+  }
+};
+
+// src/popup/popup.js
+var elGlobal = document.getElementById("global-enabled");
+var elUrl = document.getElementById("current-url");
+var elBadge = document.getElementById("match-badge");
+var elList = document.getElementById("rule-list");
+var elEmpty = document.getElementById("empty-state");
+var elRunAll = document.getElementById("btn-run-all");
+var elPickBar = document.getElementById("pick-bar");
+var elLastPick = document.getElementById("last-pick-code");
+var elStatus = document.getElementById("status-bar");
+var activeTab = null;
+function setStatus(msg) {
+  elStatus.textContent = msg;
+  elStatus.hidden = !msg;
+  if (msg) {
+    setTimeout(() => {
+      elStatus.hidden = true;
+    }, 3e3);
+  }
+}
+async function sendToTab(message) {
+  if (!activeTab?.id) throw new Error("\u65E0\u53EF\u7528\u6807\u7B7E\u9875");
+  return await chrome.tabs.sendMessage(activeTab.id, message);
+}
+function renderRules(matched) {
+  elList.textContent = "";
+  const enabledCount = matched.filter((r) => r.enabled).length;
+  elBadge.textContent = `${enabledCount} \u6761\u5DF2\u542F\u7528`;
+  elEmpty.hidden = matched.length > 0;
+  elRunAll.hidden = enabledCount === 0;
+  for (const rule of matched) {
+    const card = document.createElement("div");
+    card.className = "rule-item";
+    const info = document.createElement("div");
+    info.className = "rule-info";
+    const name = document.createElement("div");
+    name.className = "rule-name";
+    name.textContent = rule.name;
+    const sub = document.createElement("div");
+    sub.className = "rule-sub";
+    const groupPill = document.createElement("span");
+    groupPill.className = "pill";
+    groupPill.textContent = rule.group;
+    const modePill = document.createElement("span");
+    modePill.className = `pill ${rule.triggerMode === TriggerMode.AUTO ? "auto" : ""}`;
+    modePill.textContent = rule.triggerMode === TriggerMode.AUTO ? "\u81EA\u52A8" : "\u624B\u52A8";
+    const stepsText = document.createElement("span");
+    stepsText.textContent = `${rule.steps.length} \u6B65`;
+    sub.append(groupPill, modePill, stepsText);
+    info.append(name, sub);
+    const ops = document.createElement("div");
+    ops.className = "rule-ops";
+    const runBtn = document.createElement("button");
+    runBtn.className = "btn-mini";
+    runBtn.type = "button";
+    runBtn.textContent = "\u6267\u884C";
+    runBtn.addEventListener("click", async () => {
+      try {
+        const res = await sendToTab({ type: MessageType.RUN_RULE, ruleId: rule.id });
+        setStatus(res?.result?.summary || "\u5DF2\u89E6\u53D1\u6267\u884C");
+      } catch {
+        setStatus("\u65E0\u6CD5\u8FDE\u63A5\u5F53\u524D\u9875\u9762\uFF0C\u8BF7\u5237\u65B0\u9875\u9762\u540E\u91CD\u8BD5");
+      }
+    });
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.checked = rule.enabled;
+    toggle.title = "\u542F\u7528\u6216\u505C\u7528\u89C4\u5219";
+    toggle.addEventListener("change", async () => {
+      const all = await Store.getRules();
+      const next = all.map((r) => r.id === rule.id ? { ...r, enabled: toggle.checked } : r);
+      await Store.saveRules(next);
+      await init();
+    });
+    ops.append(runBtn, toggle);
+    card.append(info, ops);
+    elList.appendChild(card);
+  }
+}
+async function init() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  activeTab = tab || null;
+  const settings = await Store.getSettings();
+  elGlobal.checked = settings.globalEnabled;
+  const url = activeTab?.url || "";
+  elUrl.textContent = url || "\u5F53\u524D\u9875\u9762\u4E0D\u652F\u6301\u81EA\u52A8\u5316";
+  elUrl.title = url;
+  const lastPick = await Store.getLastPick();
+  if (lastPick?.selector) {
+    elPickBar.hidden = false;
+    elLastPick.textContent = lastPick.selector;
+  } else {
+    elPickBar.hidden = true;
+  }
+  const rules = await Store.getRules();
+  const matched = findMatchingRules(url, rules, { onlyEnabled: false });
+  renderRules(matched);
+}
+elGlobal.addEventListener("change", async () => {
+  await Store.saveSettings({ globalEnabled: elGlobal.checked });
+  setStatus(elGlobal.checked ? "\u5DF2\u5F00\u542F\u5168\u5C40\u81EA\u52A8\u6267\u884C" : "\u5DF2\u6682\u505C\u5168\u5C40\u81EA\u52A8\u6267\u884C");
+});
+document.getElementById("btn-record").addEventListener("click", async () => {
+  try {
+    await sendToTab({ type: MessageType.START_RECORDER });
+    window.close();
+  } catch {
+    setStatus("\u5F53\u524D\u9875\u9762\u4E0D\u652F\u6301\u5F55\u5236\uFF08\u8BF7\u5207\u6362\u5230 http/https \u9875\u9762\uFF09");
+  }
+});
+document.getElementById("btn-pick").addEventListener("click", async () => {
+  try {
+    await sendToTab({ type: MessageType.START_PICKER });
+    window.close();
+  } catch {
+    setStatus("\u5F53\u524D\u9875\u9762\u4E0D\u652F\u6301\u62FE\u53D6\uFF08\u8BF7\u5207\u6362\u5230 http/https \u9875\u9762\uFF09");
+  }
+});
+document.getElementById("btn-new-rule").addEventListener("click", () => {
+  const url = activeTab?.url || "";
+  const target = chrome.runtime.getURL(`options/options.html?newUrl=${encodeURIComponent(url)}`);
+  chrome.tabs.create({ url: target });
+});
+document.getElementById("btn-open-options").addEventListener("click", () => {
+  chrome.runtime.openOptionsPage();
+});
+document.getElementById("btn-copy-pick").addEventListener("click", async () => {
+  const text = elLastPick.textContent;
+  if (!text) return;
+  await navigator.clipboard.writeText(text);
+  setStatus("\u5DF2\u590D\u5236\u9009\u62E9\u5668");
+});
+elRunAll.addEventListener("click", async () => {
+  try {
+    const res = await sendToTab({ type: MessageType.RUN_MATCHED });
+    setStatus(`\u5DF2\u6267\u884C ${res?.count || 0} \u6761\u5339\u914D\u89C4\u5219`);
+  } catch {
+    setStatus("\u65E0\u6CD5\u8FDE\u63A5\u5F53\u524D\u9875\u9762\uFF0C\u8BF7\u5237\u65B0\u9875\u9762\u540E\u91CD\u8BD5");
+  }
+});
+init();

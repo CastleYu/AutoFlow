@@ -1,0 +1,1206 @@
+(() => {
+  // src/shared/constants.js
+  var StorageKey = class {
+    static RULES = "af_rules";
+    static SETTINGS = "af_settings";
+    static LOGS = "af_logs";
+    static LAST_PICK = "af_last_pick";
+  };
+  var MessageType = class {
+    static GET_STATE = "af:get_state";
+    static RUN_RULE = "af:run_rule";
+    static RUN_MATCHED = "af:run_matched";
+    static START_PICKER = "af:start_picker";
+    static ELEMENT_PICKED = "af:element_picked";
+    static START_RECORDER = "af:start_recorder";
+    static STOP_RECORDER = "af:stop_recorder";
+    static SAVE_RECORDED_RULE = "af:save_recorded_rule";
+    static PAUSE_PAGE = "af:pause_page";
+    static RECORD_LOG = "af:record_log";
+    static UPDATE_BADGE = "af:update_badge";
+  };
+  var MatchType = class {
+    static WILDCARD = "wildcard";
+    static PREFIX = "prefix";
+    static EXACT = "exact";
+    static REGEX = "regex";
+  };
+  var TriggerMode = class {
+    static AUTO = "auto";
+    static MANUAL = "manual";
+  };
+  var ActionType = class {
+    static INPUT = "input";
+    static CHECK = "check";
+    static SELECT = "select";
+    static CLICK = "click";
+    static KEYPRESS = "keypress";
+    static SCROLL = "scroll";
+    static WAIT = "wait";
+  };
+  var SelectorMode = class {
+    static CSS = "css";
+    static XPATH = "xpath";
+    static TEXT = "text";
+  };
+  var ConditionType = class {
+    static NONE = "none";
+    static EXISTS = "exists";
+    static NOT_EXISTS = "not_exists";
+    static VALUE_EQUALS = "value_equals";
+    static VALUE_CONTAINS = "value_contains";
+    static CHECKED = "checked";
+    static UNCHECKED = "unchecked";
+    static TEXT_CONTAINS = "text_contains";
+  };
+  var ErrorPolicy = class {
+    static STOP = "stop";
+    static SKIP = "skip";
+    static RELOAD = "reload";
+  };
+  var RunStatus = class {
+    static SUCCESS = "success";
+    static PARTIAL = "partial";
+    static SKIPPED = "skipped";
+    static FAILED = "failed";
+  };
+  var Limits = class {
+    static MAX_LOGS = 100;
+    static DEFAULT_WAIT_MS = 5e3;
+    static DEFAULT_STEP_DELAY_MS = 120;
+    static DEFAULT_RETRY_INTERVAL_MS = 800;
+    static DEFAULT_COOLDOWN_MS = 8e3;
+    static MAX_AUTO_RELOADS = 2;
+    static SCHEMA_VERSION = 2;
+  };
+
+  // src/shared/matcher.js
+  function escapeRegex(str) {
+    return str.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  }
+  function pad2(n) {
+    return String(n).padStart(2, "0");
+  }
+  function randomAlphaNum(len = 6) {
+    const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+    const size = Math.min(32, Math.max(1, Number(len) || 6));
+    let out = "";
+    for (let i = 0; i < size; i++) {
+      out += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return out;
+  }
+  function resolveDynamicToken(token, ctx = {}) {
+    const now = ctx.now instanceof Date ? ctx.now : /* @__PURE__ */ new Date();
+    if (token === "$date") {
+      return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    }
+    if (token === "$time") {
+      return `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+    }
+    if (token === "$timestamp") {
+      return String(now.getTime());
+    }
+    if (token === "$rand" || token.startsWith("$rand:")) {
+      const len = token.includes(":") ? Number(token.split(":")[1]) : 6;
+      return randomAlphaNum(len);
+    }
+    if (token === "$host" && ctx.url) {
+      try {
+        return new URL(ctx.url).host;
+      } catch {
+        return "";
+      }
+    }
+    if (token.startsWith("$query:") && ctx.url) {
+      const param = token.slice("$query:".length);
+      try {
+        return new URL(ctx.url).searchParams.get(param) ?? "";
+      } catch {
+        return "";
+      }
+    }
+    return null;
+  }
+  function matchUrl(url, matchCfg) {
+    if (!url || !matchCfg || !matchCfg.pattern) return false;
+    const pattern = String(matchCfg.pattern).trim();
+    if (!pattern) return false;
+    switch (matchCfg.type) {
+      case MatchType.EXACT:
+        return url === pattern;
+      case MatchType.PREFIX:
+        return url.startsWith(pattern);
+      case MatchType.REGEX: {
+        try {
+          return new RegExp(pattern).test(url);
+        } catch {
+          return false;
+        }
+      }
+      case MatchType.WILDCARD:
+      default: {
+        const expr = "^" + pattern.split("*").map(escapeRegex).join(".*") + "$";
+        try {
+          return new RegExp(expr).test(url);
+        } catch {
+          return false;
+        }
+      }
+    }
+  }
+  function findMatchingRules(url, rules, { onlyEnabled = true } = {}) {
+    if (!Array.isArray(rules)) return [];
+    return rules.filter((rule) => {
+      if (onlyEnabled && !rule.enabled) return false;
+      return matchUrl(url, rule.urlMatch);
+    });
+  }
+  function interpolate(template, variables = [], ctx = {}) {
+    if (typeof template !== "string" || !template.includes("{{")) return template ?? "";
+    const map = /* @__PURE__ */ new Map();
+    for (const item of variables) {
+      if (item && item.key) map.set(item.key, item.value ?? "");
+    }
+    return template.replace(/\{\{\s*([a-zA-Z0-9_.:$-]+)\s*\}\}/g, (raw, key) => {
+      if (key.startsWith("$")) {
+        const dyn = resolveDynamicToken(key, ctx);
+        if (dyn !== null) return dyn;
+      }
+      return map.has(key) ? String(map.get(key)) : raw;
+    });
+  }
+
+  // src/shared/schema.js
+  function makeId(prefix = "r") {
+    const rand = Math.random().toString(36).slice(2, 8);
+    return `${prefix}_${Date.now().toString(36)}_${rand}`;
+  }
+  function normalizeStep(step = {}) {
+    const onError = Object.values(ErrorPolicy).includes(step.onError) ? step.onError : step.optional ? ErrorPolicy.SKIP : ErrorPolicy.STOP;
+    return {
+      id: step.id || makeId("s"),
+      action: Object.values(ActionType).includes(step.action) ? step.action : ActionType.INPUT,
+      selectorMode: Object.values(SelectorMode).includes(step.selectorMode) ? step.selectorMode : SelectorMode.CSS,
+      selector: String(step.selector ?? ""),
+      value: String(step.value ?? ""),
+      checked: Boolean(step.checked ?? true),
+      delayMs: Number.isFinite(Number(step.delayMs)) ? Math.max(0, Number(step.delayMs)) : Limits.DEFAULT_STEP_DELAY_MS,
+      waitTimeoutMs: Number.isFinite(Number(step.waitTimeoutMs)) ? Math.max(200, Number(step.waitTimeoutMs)) : Limits.DEFAULT_WAIT_MS,
+      repeatCount: Number.isFinite(Number(step.repeatCount)) ? Math.min(50, Math.max(1, Math.floor(Number(step.repeatCount)))) : 1,
+      retryCount: Number.isFinite(Number(step.retryCount)) ? Math.min(20, Math.max(0, Math.floor(Number(step.retryCount)))) : 0,
+      retryIntervalMs: Number.isFinite(Number(step.retryIntervalMs)) ? Math.max(100, Number(step.retryIntervalMs)) : Limits.DEFAULT_RETRY_INTERVAL_MS,
+      onError,
+      optional: onError === ErrorPolicy.SKIP,
+      when: {
+        type: Object.values(ConditionType).includes(step.when?.type) ? step.when.type : ConditionType.NONE,
+        selector: String(step.when?.selector ?? ""),
+        value: String(step.when?.value ?? "")
+      }
+    };
+  }
+  function normalizeVariable(v = {}) {
+    return {
+      key: String(v.key ?? "").trim(),
+      value: String(v.value ?? ""),
+      secret: Boolean(v.secret)
+    };
+  }
+  function normalizeRule(rule = {}) {
+    return {
+      id: rule.id || makeId("rule"),
+      name: String(rule.name ?? "\u672A\u547D\u540D\u89C4\u5219").trim() || "\u672A\u547D\u540D\u89C4\u5219",
+      group: String(rule.group ?? "\u9ED8\u8BA4\u5206\u7EC4").trim() || "\u9ED8\u8BA4\u5206\u7EC4",
+      notes: String(rule.notes ?? ""),
+      enabled: rule.enabled !== false,
+      triggerMode: Object.values(TriggerMode).includes(rule.triggerMode) ? rule.triggerMode : TriggerMode.AUTO,
+      cooldownMs: Number.isFinite(Number(rule.cooldownMs)) ? Math.max(0, Number(rule.cooldownMs)) : Limits.DEFAULT_COOLDOWN_MS,
+      urlMatch: {
+        type: Object.values(MatchType).includes(rule.urlMatch?.type) ? rule.urlMatch.type : MatchType.WILDCARD,
+        pattern: String(rule.urlMatch?.pattern ?? "")
+      },
+      variables: Array.isArray(rule.variables) ? rule.variables.map(normalizeVariable).filter((v) => v.key) : [],
+      steps: Array.isArray(rule.steps) ? rule.steps.map(normalizeStep) : [],
+      updatedAt: rule.updatedAt || (/* @__PURE__ */ new Date()).toISOString()
+    };
+  }
+  var OPTIONAL_SELECTOR_ACTIONS = /* @__PURE__ */ new Set([ActionType.WAIT, ActionType.SCROLL, ActionType.KEYPRESS]);
+
+  // src/shared/storage.js
+  var DEFAULT_SETTINGS = Object.freeze({
+    globalEnabled: true,
+    showToast: true
+  });
+  var Store = class _Store {
+    static async getRules() {
+      const data = await chrome.storage.local.get(StorageKey.RULES);
+      const list = data[StorageKey.RULES];
+      return Array.isArray(list) ? list.map(normalizeRule) : [];
+    }
+    static async saveRules(rules) {
+      const normalized = rules.map(normalizeRule);
+      await chrome.storage.local.set({ [StorageKey.RULES]: normalized });
+      return normalized;
+    }
+    static async getSettings() {
+      const data = await chrome.storage.local.get(StorageKey.SETTINGS);
+      return { ...DEFAULT_SETTINGS, ...data[StorageKey.SETTINGS] || {} };
+    }
+    static async saveSettings(patch) {
+      const current = await _Store.getSettings();
+      const next = { ...current, ...patch };
+      await chrome.storage.local.set({ [StorageKey.SETTINGS]: next });
+      return next;
+    }
+    static async getLogs() {
+      const data = await chrome.storage.local.get(StorageKey.LOGS);
+      return Array.isArray(data[StorageKey.LOGS]) ? data[StorageKey.LOGS] : [];
+    }
+    static async appendLog(entry) {
+      const logs = await _Store.getLogs();
+      const next = [entry, ...logs].slice(0, Limits.MAX_LOGS);
+      await chrome.storage.local.set({ [StorageKey.LOGS]: next });
+      return next;
+    }
+    static async clearLogs() {
+      await chrome.storage.local.set({ [StorageKey.LOGS]: [] });
+    }
+    static async setLastPick(pick) {
+      await chrome.storage.local.set({ [StorageKey.LAST_PICK]: pick });
+    }
+    static async getLastPick() {
+      const data = await chrome.storage.local.get(StorageKey.LAST_PICK);
+      return data[StorageKey.LAST_PICK] || null;
+    }
+  };
+
+  // src/content/dom-actions.js
+  var CLICKABLE_QUERY = 'button, a, input[type="submit"], input[type="button"], [role="button"], label, [role="option"], [role="menuitem"]';
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  function isVisible(el) {
+    if (!el || !(el instanceof Element)) return false;
+    const view = el.ownerDocument?.defaultView || window;
+    const style = view.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 || rect.height > 0;
+  }
+  function getSearchDocs(rootDoc = document, out = []) {
+    out.push(rootDoc);
+    const frames = rootDoc.querySelectorAll("iframe");
+    for (const frame of frames) {
+      try {
+        const childDoc = frame.contentDocument;
+        if (childDoc && !out.includes(childDoc)) {
+          getSearchDocs(childDoc, out);
+        }
+      } catch {
+      }
+    }
+    return out;
+  }
+  function queryInDoc(doc, raw, mode) {
+    if (mode === SelectorMode.TEXT) {
+      const candidates = Array.from(doc.querySelectorAll(CLICKABLE_QUERY)).filter(isVisible);
+      const exact = candidates.find((el) => (el.textContent || el.value || "").trim() === raw);
+      if (exact) return exact;
+      return candidates.find((el) => (el.textContent || el.value || "").trim().includes(raw)) || null;
+    }
+    if (mode === SelectorMode.XPATH) {
+      try {
+        const snap = doc.evaluate(raw, doc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+        let fallback = null;
+        for (let i = 0; i < snap.snapshotLength; i++) {
+          const node = snap.snapshotItem(i);
+          if (node instanceof Element) {
+            if (isVisible(node)) return node;
+            if (!fallback) fallback = node;
+          }
+        }
+        return fallback;
+      } catch {
+        return null;
+      }
+    }
+    try {
+      const all = Array.from(doc.querySelectorAll(raw));
+      if (all.length === 0) return null;
+      return all.find(isVisible) || all[0];
+    } catch {
+      return null;
+    }
+  }
+  function queryTarget(selector, mode = SelectorMode.CSS) {
+    const raw = String(selector || "").trim();
+    if (!raw) return null;
+    for (const doc of getSearchDocs(document)) {
+      const found = queryInDoc(doc, raw, mode);
+      if (found) return found;
+    }
+    return null;
+  }
+  function waitForTarget(selector, mode, timeoutMs = 5e3) {
+    const immediate = queryTarget(selector, mode);
+    if (immediate) return Promise.resolve(immediate);
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (el) => {
+        if (settled) return;
+        settled = true;
+        observer.disconnect();
+        clearTimeout(timer);
+        resolve(el);
+      };
+      const observer = new MutationObserver(() => {
+        const found = queryTarget(selector, mode);
+        if (found) finish(found);
+      });
+      observer.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["open", "hidden", "class", "style"]
+      });
+      const timer = setTimeout(() => finish(queryTarget(selector, mode)), timeoutMs);
+    });
+  }
+  function resolveValue(raw, variables = []) {
+    const ctx = { url: location.href };
+    const first = interpolate(raw, variables, ctx);
+    return interpolate(first, variables, ctx);
+  }
+  function evaluateCondition(when, variables = []) {
+    if (!when || !when.type || when.type === ConditionType.NONE) return true;
+    const sel = (when.selector || "").trim();
+    const mode = sel.startsWith("/") || sel.startsWith("(") ? SelectorMode.XPATH : SelectorMode.CSS;
+    const target = sel ? queryTarget(sel, mode) : null;
+    const expected = resolveValue(when.value || "", variables);
+    switch (when.type) {
+      case ConditionType.EXISTS:
+        return Boolean(target && isVisible(target));
+      case ConditionType.NOT_EXISTS:
+        return !target || !isVisible(target);
+      case ConditionType.CHECKED:
+        return Boolean(target && "checked" in target && target.checked);
+      case ConditionType.UNCHECKED:
+        return Boolean(target && "checked" in target && !target.checked);
+      case ConditionType.VALUE_EQUALS:
+        return Boolean(target && String(target.value ?? "") === expected);
+      case ConditionType.VALUE_CONTAINS:
+        return Boolean(target && String(target.value ?? "").includes(expected));
+      case ConditionType.TEXT_CONTAINS:
+        return Boolean(target && (target.textContent || "").includes(expected));
+      default:
+        return true;
+    }
+  }
+  function setNativeValue(el, value) {
+    const win = el.ownerDocument?.defaultView || window;
+    const proto = el instanceof win.HTMLTextAreaElement ? win.HTMLTextAreaElement.prototype : el instanceof win.HTMLSelectElement ? win.HTMLSelectElement.prototype : win.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+    if (setter) {
+      setter.call(el, value);
+    } else {
+      el.value = value;
+    }
+  }
+  function fillElement(el, value) {
+    el.focus?.();
+    if (el.isContentEditable) {
+      el.textContent = value;
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, data: value }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      el.blur?.();
+      return;
+    }
+    setNativeValue(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.blur?.();
+  }
+  function selectOption(el, targetValue) {
+    const win = el.ownerDocument?.defaultView || window;
+    if (!(el instanceof win.HTMLSelectElement)) {
+      throw new Error("\u76EE\u6807\u5143\u7D20\u4E0D\u662F <select> \u4E0B\u62C9\u6846");
+    }
+    const opts = Array.from(el.options);
+    const matched = opts.find((o) => o.value === targetValue) || opts.find((o) => o.textContent.trim() === targetValue) || opts.find((o) => o.textContent.trim().includes(targetValue));
+    if (!matched) {
+      throw new Error(`\u672A\u627E\u5230\u5339\u914D\u9009\u9879\uFF1A${targetValue}`);
+    }
+    setNativeValue(el, matched.value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  function setChecked(el, desired) {
+    const win = el.ownerDocument?.defaultView || window;
+    if (el instanceof win.HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
+      if (el.checked !== desired) {
+        el.click();
+        if (el.checked !== desired) {
+          el.checked = desired;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      }
+      return;
+    }
+    el.click();
+  }
+  function sendKeypress(el, keyName) {
+    const target = el || document.activeElement || document.body;
+    const key = keyName || "Enter";
+    target.focus?.();
+    for (const type of ["keydown", "keypress", "keyup"]) {
+      target.dispatchEvent(new KeyboardEvent(type, { key, code: key, bubbles: true, cancelable: true }));
+    }
+    if (key === "Enter" && target.form && typeof target.form.requestSubmit === "function") {
+      target.form.requestSubmit();
+    }
+  }
+  function scrollTarget(el, val) {
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    const v = String(val || "").trim().toLowerCase();
+    if (v === "top") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } else if (v === "bottom" || !v) {
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" });
+    } else {
+      const px = Number(v);
+      window.scrollBy({ top: Number.isFinite(px) ? px : 500, behavior: "smooth" });
+    }
+  }
+  async function runStepOnce(step, variables) {
+    if (step.action === ActionType.WAIT) {
+      if (step.selector?.trim()) {
+        const found = await waitForTarget(step.selector, step.selectorMode, step.waitTimeoutMs);
+        if (!found) throw new Error(`\u7B49\u5F85\u5143\u7D20\u8D85\u65F6\uFF1A${step.selector}`);
+      }
+      if (step.delayMs > 0) await sleep(step.delayMs);
+      return;
+    }
+    const val = resolveValue(step.value, variables);
+    if (step.action === ActionType.SCROLL && !step.selector?.trim()) {
+      scrollTarget(null, val);
+      if (step.delayMs > 0) await sleep(step.delayMs);
+      return;
+    }
+    if (step.action === ActionType.KEYPRESS && !step.selector?.trim()) {
+      sendKeypress(null, val);
+      if (step.delayMs > 0) await sleep(step.delayMs);
+      return;
+    }
+    const el = await waitForTarget(step.selector, step.selectorMode, step.waitTimeoutMs);
+    if (!el) {
+      throw new Error(`\u672A\u627E\u5230\u76EE\u6807\u5143\u7D20\uFF1A${step.selector}`);
+    }
+    switch (step.action) {
+      case ActionType.INPUT:
+        fillElement(el, val);
+        break;
+      case ActionType.CHECK:
+        setChecked(el, Boolean(step.checked));
+        break;
+      case ActionType.SELECT:
+        selectOption(el, val);
+        break;
+      case ActionType.CLICK:
+        el.scrollIntoView?.({ block: "center", behavior: "instant" });
+        el.click();
+        break;
+      case ActionType.KEYPRESS:
+        sendKeypress(el, val);
+        break;
+      case ActionType.SCROLL:
+        scrollTarget(el, val);
+        break;
+      default:
+        throw new Error(`\u4E0D\u652F\u6301\u7684\u64CD\u4F5C\u7C7B\u578B\uFF1A${step.action}`);
+    }
+    if (step.delayMs > 0) {
+      await sleep(step.delayMs);
+    }
+  }
+  async function executeStep(step, variables = []) {
+    if (!evaluateCondition(step.when, variables)) {
+      return { status: "skipped", reason: "\u6761\u4EF6\u672A\u6EE1\u8DB3" };
+    }
+    const repeat = Math.max(1, Number(step.repeatCount) || 1);
+    const maxRetries = Math.max(0, Number(step.retryCount) || 0);
+    const retryInterval = Math.max(100, Number(step.retryIntervalMs) || 800);
+    const policy = step.onError || (step.optional ? ErrorPolicy.SKIP : ErrorPolicy.STOP);
+    for (let rep = 0; rep < repeat; rep++) {
+      let lastErr = null;
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+          await runStepOnce(step, variables);
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt < maxRetries) {
+            await sleep(retryInterval);
+          }
+        }
+      }
+      if (lastErr) {
+        if (policy === ErrorPolicy.SKIP) {
+          return { status: "skipped", reason: `${lastErr.message}\uFF08\u5DF2\u8DF3\u8FC7\uFF09` };
+        }
+        if (policy === ErrorPolicy.RELOAD) {
+          return { status: "reload", reason: lastErr.message };
+        }
+        throw lastErr;
+      }
+    }
+    return { status: "ok" };
+  }
+
+  // src/content/picker.js
+  function escapeCss(val) {
+    return CSS.escape ? CSS.escape(val) : String(val).replace(/([^\w-])/g, "\\$1");
+  }
+  function isUnique(selector) {
+    try {
+      return document.querySelectorAll(selector).length === 1;
+    } catch {
+      return false;
+    }
+  }
+  function buildXPath(el) {
+    if (!el || !(el instanceof Element)) return "";
+    if (el.id && !/\d{5,}/.test(el.id)) {
+      return `//*[@id="${el.id.replace(/"/g, '\\"')}"]`;
+    }
+    const parts = [];
+    let cur = el;
+    while (cur && cur.nodeType === Node.ELEMENT_NODE && cur.tagName.toLowerCase() !== "html") {
+      const tag = cur.tagName.toLowerCase();
+      if (cur.id && !/\d{5,}/.test(cur.id)) {
+        parts.unshift(`//*[@id="${cur.id.replace(/"/g, '\\"')}"]`);
+        return parts.join("/");
+      }
+      let idx = 1;
+      let sib = cur.previousElementSibling;
+      while (sib) {
+        if (sib.tagName === cur.tagName) idx++;
+        sib = sib.previousElementSibling;
+      }
+      parts.unshift(`${tag}[${idx}]`);
+      cur = cur.parentElement;
+    }
+    return "/" + parts.join("/");
+  }
+  function buildSelector(el) {
+    if (!el || !(el instanceof Element)) return "";
+    if (el.id && !/\d{5,}/.test(el.id)) {
+      const idSel = `#${escapeCss(el.id)}`;
+      if (isUnique(idSel)) return idSel;
+    }
+    const tag = el.tagName.toLowerCase();
+    for (const attr of ["data-testid", "name", "aria-label", "placeholder"]) {
+      const val = el.getAttribute(attr);
+      if (val) {
+        const sel = `${tag}[${attr}="${val.replace(/"/g, '\\"')}"]`;
+        if (isUnique(sel)) return sel;
+      }
+    }
+    if (tag === "input" && el.type) {
+      const sel = `input[type="${el.type}"]`;
+      if (isUnique(sel)) return sel;
+    }
+    const parts = [];
+    let cur = el;
+    while (cur && cur.nodeType === Node.ELEMENT_NODE && parts.length < 4) {
+      let part = cur.tagName.toLowerCase();
+      if (cur.id && !/\d{5,}/.test(cur.id)) {
+        parts.unshift(`#${escapeCss(cur.id)}`);
+        break;
+      }
+      const parent = cur.parentElement;
+      if (parent) {
+        const sameTag = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
+        if (sameTag.length > 1) {
+          part += `:nth-of-type(${sameTag.indexOf(cur) + 1})`;
+        }
+      }
+      parts.unshift(part);
+      const candidate = parts.join(" > ");
+      if (isUnique(candidate)) return candidate;
+      cur = parent;
+    }
+    return parts.join(" > ");
+  }
+  var activeCleanup = null;
+  function startElementPicker(onPicked) {
+    if (activeCleanup) activeCleanup();
+    const host = document.createElement("div");
+    host.id = "autoflow-picker-host";
+    const shadow = host.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = `
+    .box {
+      position: fixed;
+      pointer-events: none;
+      border: 2px solid #2563EB;
+      background: rgba(37, 99, 235, 0.14);
+      border-radius: 4px;
+      z-index: 2147483646;
+      transition: all 40ms ease-out;
+    }
+    .banner {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #0F172A;
+      color: #F8FAFC;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+      z-index: 2147483647;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      max-width: 90vw;
+    }
+    .code {
+      color: #93C5FD;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 48vw;
+    }
+    .hint { color: #94A3B8; font-size: 12px; }
+  `;
+    const box = document.createElement("div");
+    box.className = "box";
+    const banner = document.createElement("div");
+    banner.className = "banner";
+    const label = document.createElement("span");
+    label.textContent = "AutoFlow \u62FE\u53D6\u4E2D";
+    const code = document.createElement("span");
+    code.className = "code";
+    code.textContent = "\u79FB\u52A8\u9F20\u6807\u5230\u76EE\u6807\u5143\u7D20\u5E76\u70B9\u51FB";
+    const hint = document.createElement("span");
+    hint.className = "hint";
+    hint.textContent = "ESC \u53D6\u6D88";
+    banner.append(label, code, hint);
+    shadow.append(style, box, banner);
+    document.documentElement.appendChild(host);
+    let currentEl = null;
+    const onMove = (e) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (!el || el === host || host.contains(el)) return;
+      currentEl = el;
+      const rect = el.getBoundingClientRect();
+      box.style.left = `${rect.left}px`;
+      box.style.top = `${rect.top}px`;
+      box.style.width = `${rect.width}px`;
+      box.style.height = `${rect.height}px`;
+      code.textContent = buildSelector(el);
+    };
+    const cleanup = () => {
+      document.removeEventListener("mousemove", onMove, true);
+      document.removeEventListener("click", onClick, true);
+      document.removeEventListener("keydown", onKey, true);
+      host.remove();
+      activeCleanup = null;
+    };
+    const onClick = async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      const el = currentEl || document.elementFromPoint(e.clientX, e.clientY);
+      cleanup();
+      if (!el) return;
+      const selector = buildSelector(el);
+      const xpath = buildXPath(el);
+      const text = (el.textContent || el.value || "").trim().slice(0, 40);
+      const tag = el.tagName.toLowerCase();
+      try {
+        await navigator.clipboard.writeText(selector);
+      } catch {
+      }
+      const payload = { selector, xpath, text, tag };
+      chrome.runtime.sendMessage({ type: MessageType.ELEMENT_PICKED, payload }).catch(() => {
+      });
+      onPicked?.(payload);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        cleanup();
+      }
+    };
+    document.addEventListener("mousemove", onMove, true);
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("keydown", onKey, true);
+    activeCleanup = cleanup;
+  }
+
+  // src/content/recorder.js
+  var stopRecorderFn = null;
+  function isRecordingActive() {
+    return Boolean(stopRecorderFn);
+  }
+  function stopActionRecorder() {
+    if (stopRecorderFn) stopRecorderFn();
+  }
+  function startActionRecorder(onSaved) {
+    if (stopRecorderFn) stopRecorderFn();
+    const recordedSteps = [];
+    const variables = [];
+    let secretCounter = 0;
+    const host = document.createElement("div");
+    host.id = "autoflow-recorder-host";
+    const shadow = host.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = `
+    .bar {
+      position: fixed;
+      top: 14px;
+      right: 18px;
+      z-index: 2147483647;
+      background: #0F172A;
+      color: #F8FAFC;
+      border-radius: 999px;
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.35);
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #EF4444;
+    }
+    .count { color: #93C5FD; font-weight: 600; }
+    .btn {
+      border: 0;
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .save { background: #2563EB; color: #FFFFFF; }
+    .cancel { background: rgba(255,255,255,0.14); color: #F8FAFC; }
+  `;
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    const text = document.createElement("span");
+    text.textContent = "AutoFlow \u5F55\u5236\u4E2D";
+    const countEl = document.createElement("span");
+    countEl.className = "count";
+    countEl.textContent = "0 \u6B65";
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn save";
+    saveBtn.textContent = "\u505C\u6B62\u5E76\u4FDD\u5B58";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn cancel";
+    cancelBtn.textContent = "\u53D6\u6D88";
+    bar.append(dot, text, countEl, saveBtn, cancelBtn);
+    shadow.append(style, bar);
+    document.documentElement.appendChild(host);
+    const updateCount = () => {
+      countEl.textContent = `${recordedSteps.length} \u6B65`;
+    };
+    const pushOrUpdateStep = (step) => {
+      const last = recordedSteps[recordedSteps.length - 1];
+      if (last && last.action === step.action && last.selector === step.selector && step.action === ActionType.INPUT) {
+        recordedSteps[recordedSteps.length - 1] = step;
+      } else {
+        recordedSteps.push(step);
+      }
+      updateCount();
+    };
+    const isOwnUi = (target) => target === host || host.contains(target);
+    const onChange = (e) => {
+      const el = e.target;
+      if (!el || !(el instanceof Element) || isOwnUi(el)) return;
+      const selector = buildSelector(el);
+      if (!selector) return;
+      if (el instanceof HTMLSelectElement) {
+        pushOrUpdateStep(
+          normalizeStep({
+            action: ActionType.SELECT,
+            selectorMode: SelectorMode.CSS,
+            selector,
+            value: el.value
+          })
+        );
+        return;
+      }
+      if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
+        pushOrUpdateStep(
+          normalizeStep({
+            action: ActionType.CHECK,
+            selectorMode: SelectorMode.CSS,
+            selector,
+            checked: el.checked
+          })
+        );
+        return;
+      }
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        let val = el.value;
+        if (el instanceof HTMLInputElement && el.type === "password") {
+          secretCounter++;
+          const key = secretCounter === 1 ? "password" : `password_${secretCounter}`;
+          variables.push({ key, value: val, secret: true });
+          val = `{{${key}}}`;
+        }
+        pushOrUpdateStep(
+          normalizeStep({
+            action: ActionType.INPUT,
+            selectorMode: SelectorMode.CSS,
+            selector,
+            value: val
+          })
+        );
+      }
+    };
+    const onClick = (e) => {
+      const el = e.target instanceof Element ? e.target.closest('button, a, input[type="submit"], input[type="button"], [role="button"]') : null;
+      if (!el || isOwnUi(el)) return;
+      const label = (el.textContent || el.value || "").trim();
+      const useText = label.length > 0 && label.length <= 16;
+      pushOrUpdateStep(
+        normalizeStep({
+          action: ActionType.CLICK,
+          selectorMode: useText ? SelectorMode.TEXT : SelectorMode.CSS,
+          selector: useText ? label : buildSelector(el)
+        })
+      );
+    };
+    const cleanup = () => {
+      document.removeEventListener("change", onChange, true);
+      document.removeEventListener("click", onClick, true);
+      host.remove();
+      stopRecorderFn = null;
+    };
+    saveBtn.addEventListener("click", async () => {
+      cleanup();
+      if (recordedSteps.length === 0) {
+        onSaved?.(null);
+        return;
+      }
+      const cleanUrl = location.href.split("?")[0];
+      const rule = normalizeRule({
+        id: makeId("rule"),
+        name: `\u5F55\u5236\u89C4\u5219 \xB7 ${location.host}`,
+        group: "\u5F55\u5236\u751F\u6210",
+        notes: `\u5F55\u5236\u4E8E ${(/* @__PURE__ */ new Date()).toLocaleString("zh-CN", { hour12: false })}`,
+        enabled: true,
+        triggerMode: TriggerMode.AUTO,
+        urlMatch: {
+          type: MatchType.PREFIX,
+          pattern: cleanUrl
+        },
+        variables,
+        steps: recordedSteps
+      });
+      await chrome.runtime.sendMessage({
+        type: MessageType.SAVE_RECORDED_RULE,
+        payload: rule
+      });
+      onSaved?.(rule);
+    });
+    cancelBtn.addEventListener("click", () => {
+      cleanup();
+    });
+    document.addEventListener("change", onChange, true);
+    document.addEventListener("click", onClick, true);
+    stopRecorderFn = cleanup;
+  }
+
+  // src/content/toast.js
+  var toastHost = null;
+  var dismissTimer = null;
+  function showToast({ title, detail, tone = "info", onPause = null }) {
+    if (toastHost) {
+      toastHost.remove();
+      clearTimeout(dismissTimer);
+    }
+    toastHost = document.createElement("div");
+    toastHost.id = "autoflow-toast-host";
+    const shadow = toastHost.attachShadow({ mode: "open" });
+    const accent = tone === "success" ? "#16A34A" : tone === "error" ? "#DC2626" : "#2563EB";
+    const style = document.createElement("style");
+    style.textContent = `
+    .wrap {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 2147483647;
+      background: #0F172A;
+      color: #F8FAFC;
+      border-left: 4px solid ${accent};
+      border-radius: 10px;
+      padding: 10px 14px;
+      min-width: 240px;
+      max-width: 360px;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.28);
+      font: 13px/1.45 system-ui, -apple-system, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .title { font-weight: 600; color: #FFFFFF; }
+    .detail { font-size: 12px; color: #CBD5E1; margin-top: 2px; word-break: break-word; }
+    .btn {
+      background: rgba(255,255,255,0.12);
+      color: #F8FAFC;
+      border: 0;
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover { background: rgba(255,255,255,0.22); }
+  `;
+    const wrap = document.createElement("div");
+    wrap.className = "wrap";
+    const body = document.createElement("div");
+    const t = document.createElement("div");
+    t.className = "title";
+    t.textContent = title;
+    body.appendChild(t);
+    if (detail) {
+      const d = document.createElement("div");
+      d.className = "detail";
+      d.textContent = detail;
+      body.appendChild(d);
+    }
+    wrap.appendChild(body);
+    if (onPause) {
+      const btn = document.createElement("button");
+      btn.className = "btn";
+      btn.textContent = "\u6682\u505C\u672C\u9875";
+      btn.addEventListener("click", () => {
+        onPause();
+        toastHost?.remove();
+      });
+      wrap.appendChild(btn);
+    }
+    shadow.append(style, wrap);
+    document.documentElement.appendChild(toastHost);
+    dismissTimer = setTimeout(() => {
+      toastHost?.remove();
+      toastHost = null;
+    }, 4200);
+  }
+
+  // src/content/runner.js
+  var lastRunByRule = /* @__PURE__ */ new Map();
+  var pagePaused = false;
+  var lastHref = location.href;
+  var isRunning = false;
+  async function recordLog(entry) {
+    try {
+      await chrome.runtime.sendMessage({
+        type: MessageType.RECORD_LOG,
+        payload: entry
+      });
+    } catch {
+    }
+  }
+  function tryGuardedReload(ruleId) {
+    const key = `af_reloads_${ruleId}`;
+    const count = Number(sessionStorage.getItem(key) || "0");
+    if (count >= Limits.MAX_AUTO_RELOADS) {
+      return false;
+    }
+    sessionStorage.setItem(key, String(count + 1));
+    setTimeout(() => location.reload(), 600);
+    return true;
+  }
+  async function runSingleRule(rule, { manual = false, showNotice = true } = {}) {
+    const now = Date.now();
+    const prev = lastRunByRule.get(rule.id) || 0;
+    if (!manual && rule.cooldownMs > 0 && now - prev < rule.cooldownMs) {
+      return { status: RunStatus.SKIPPED, reason: "\u51B7\u5374\u4FDD\u62A4\u4E2D" };
+    }
+    lastRunByRule.set(rule.id, now);
+    let okCount = 0;
+    let skipCount = 0;
+    const errors = [];
+    let reloaded = false;
+    for (let i = 0; i < rule.steps.length; i++) {
+      const step = rule.steps[i];
+      try {
+        const res = await executeStep(step, rule.variables);
+        if (res.status === "skipped") {
+          skipCount++;
+        } else if (res.status === "reload") {
+          reloaded = tryGuardedReload(rule.id);
+          errors.push(`\u6B65\u9AA4 ${i + 1}: ${res.reason}${reloaded ? "\uFF08\u5373\u5C06\u5237\u65B0\u91CD\u8BD5\uFF09" : "\uFF08\u5DF2\u8FBE\u6700\u5927\u5237\u65B0\u6B21\u6570\uFF09"}`);
+          break;
+        } else {
+          okCount++;
+        }
+      } catch (err) {
+        errors.push(`\u6B65\u9AA4 ${i + 1}: ${err?.message || String(err)}`);
+        break;
+      }
+    }
+    if (errors.length === 0) {
+      try {
+        sessionStorage.removeItem(`af_reloads_${rule.id}`);
+      } catch {
+      }
+    }
+    const status = errors.length > 0 ? okCount > 0 ? RunStatus.PARTIAL : RunStatus.FAILED : okCount === 0 && skipCount > 0 ? RunStatus.SKIPPED : RunStatus.SUCCESS;
+    const summary = errors.length > 0 ? errors[0] : `\u5B8C\u6210 ${okCount} \u6B65${skipCount > 0 ? `\uFF0C\u8DF3\u8FC7 ${skipCount} \u6B65` : ""}`;
+    await recordLog({
+      id: `log_${now.toString(36)}`,
+      time: (/* @__PURE__ */ new Date()).toISOString(),
+      url: location.href,
+      ruleId: rule.id,
+      ruleName: rule.name,
+      trigger: manual ? TriggerMode.MANUAL : TriggerMode.AUTO,
+      status,
+      summary
+    });
+    if (showNotice && window === window.top) {
+      const tone = status === RunStatus.FAILED ? "error" : status === RunStatus.SUCCESS ? "success" : "info";
+      showToast({
+        title: `AutoFlow \xB7 ${rule.name}`,
+        detail: summary,
+        tone,
+        onPause: () => {
+          pagePaused = true;
+        }
+      });
+    }
+    return { status, summary };
+  }
+  async function runAutoRules() {
+    if (pagePaused || isRunning || isRecordingActive()) return;
+    const settings = await Store.getSettings();
+    if (!settings.globalEnabled) return;
+    const rules = await Store.getRules();
+    const matched = findMatchingRules(location.href, rules, { onlyEnabled: true }).filter(
+      (r) => r.triggerMode === TriggerMode.AUTO
+    );
+    if (matched.length === 0) return;
+    isRunning = true;
+    try {
+      for (const rule of matched) {
+        if (pagePaused) break;
+        await runSingleRule(rule, { manual: false, showNotice: settings.showToast });
+      }
+    } finally {
+      isRunning = false;
+    }
+  }
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    (async () => {
+      try {
+        switch (message?.type) {
+          case MessageType.RUN_RULE: {
+            const rules = await Store.getRules();
+            const target = rules.find((r) => r.id === message.ruleId);
+            if (!target) {
+              sendResponse({ ok: false, error: "\u672A\u627E\u5230\u89C4\u5219" });
+              return;
+            }
+            const settings = await Store.getSettings();
+            const res = await runSingleRule(target, { manual: true, showNotice: settings.showToast });
+            sendResponse({ ok: true, result: res });
+            break;
+          }
+          case MessageType.RUN_MATCHED: {
+            const rules = await Store.getRules();
+            const settings = await Store.getSettings();
+            const matched = findMatchingRules(location.href, rules, { onlyEnabled: true });
+            const results = [];
+            for (const rule of matched) {
+              results.push(await runSingleRule(rule, { manual: true, showNotice: settings.showToast }));
+            }
+            sendResponse({ ok: true, count: results.length, results });
+            break;
+          }
+          case MessageType.START_PICKER: {
+            if (window !== window.top) return;
+            startElementPicker((picked) => {
+              showToast({
+                title: "\u5DF2\u62FE\u53D6\u5143\u7D20\u9009\u62E9\u5668",
+                detail: `${picked.selector}\uFF08\u5DF2\u590D\u5236\u5230\u526A\u8D34\u677F\uFF09`,
+                tone: "success"
+              });
+            });
+            sendResponse({ ok: true });
+            break;
+          }
+          case MessageType.START_RECORDER: {
+            if (window !== window.top) return;
+            startActionRecorder((savedRule) => {
+              showToast({
+                title: savedRule ? "\u5F55\u5236\u5DF2\u4FDD\u5B58\u4E3A\u65B0\u89C4\u5219" : "\u5F55\u5236\u5DF2\u53D6\u6D88",
+                detail: savedRule ? `${savedRule.name}\uFF08\u5171 ${savedRule.steps.length} \u6B65\uFF09` : "\u672A\u8BB0\u5F55\u4EFB\u4F55\u64CD\u4F5C\u6B65\u9AA4",
+                tone: savedRule ? "success" : "info"
+              });
+            });
+            sendResponse({ ok: true });
+            break;
+          }
+          case MessageType.STOP_RECORDER: {
+            stopActionRecorder();
+            sendResponse({ ok: true });
+            break;
+          }
+          case MessageType.PAUSE_PAGE: {
+            pagePaused = Boolean(message.paused ?? true);
+            sendResponse({ ok: true, paused: pagePaused });
+            break;
+          }
+          default:
+            sendResponse({ ok: false, error: "Unsupported action" });
+        }
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || String(err) });
+      }
+    })();
+    return true;
+  });
+  var urlTimer = null;
+  function handlePossibleUrlChange() {
+    if (location.href === lastHref) return;
+    lastHref = location.href;
+    chrome.runtime.sendMessage({ type: MessageType.UPDATE_BADGE }).catch(() => {
+    });
+    clearTimeout(urlTimer);
+    urlTimer = setTimeout(() => {
+      runAutoRules();
+    }, 350);
+  }
+  window.addEventListener("popstate", handlePossibleUrlChange);
+  window.addEventListener("hashchange", handlePossibleUrlChange);
+  var spaObserver = new MutationObserver(() => {
+    if (location.href !== lastHref) {
+      handlePossibleUrlChange();
+    }
+  });
+  spaObserver.observe(document.documentElement, { childList: true, subtree: true });
+  runAutoRules();
+})();

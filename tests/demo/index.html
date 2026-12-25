@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AutoFlow 场景验证台</title>
+  <style>
+    :root { --bg:#F8FAFC; --card:#FFF; --ink:#0F172A; --muted:#64748B; --border:#E2E8F0; --primary:#2563EB; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; padding: 24px; }
+    .wrap { max-width: 960px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+    h1 { max-width: 960px; margin: 0 auto 16px; font-size: 20px; }
+    h2 { margin: 0 0 12px; font-size: 16px; }
+    label { display: block; margin-bottom: 10px; font-size: 13px; }
+    input[type="text"], input[type="password"], select, textarea {
+      width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit;
+    }
+    button { padding: 8px 14px; border-radius: 8px; border: 0; background: var(--primary); color: #FFF; font-weight: 600; cursor: pointer; }
+    .result { margin-top: 12px; padding: 10px; border-radius: 8px; background: #EFF6FF; font-size: 13px; }
+    .login-error { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #FEF2F2; color: #DC2626; }
+    dialog { border: 1px solid var(--border); border-radius: 12px; padding: 20px; max-width: 380px; }
+    @media (max-width: 780px) { .wrap { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>AutoFlow 场景验证台（场景一：内网实例登录 / 场景二：条件表单与重复确认）</h1>
+  <div class="wrap">
+    <section class="card">
+      <h2>场景一：模拟内网多实例登录</h2>
+      <form id="login-form">
+        <label>用户名
+          <input type="text" id="username" name="username" placeholder="请输入账号">
+        </label>
+        <label>密码
+          <input type="password" id="password" name="password" placeholder="请输入密码">
+        </label>
+        <button type="submit" id="btn-login">登录</button>
+      </form>
+      <div class="login-error" id="login-error" hidden>账号或密码错误</div>
+      <div class="result" id="login-result" hidden></div>
+    </section>
+
+    <section class="card">
+      <h2>场景二：模拟条件表单与弹窗确认</h2>
+      <form id="work-form">
+        <label>申请人
+          <input type="text" id="applicant" placeholder="输入姓名">
+        </label>
+        <label>发布环境
+          <select id="env-select">
+            <option value="dev">开发环境 (dev)</option>
+            <option value="staging">预发环境 (staging)</option>
+            <option value="prod">生产环境 (prod)</option>
+          </select>
+        </label>
+        <label>
+          <input type="checkbox" id="enable-backup"> 启用发布前自动备份（预发/生产必选）
+        </label>
+        <label>变更说明
+          <textarea id="reason" rows="2" placeholder="输入发布原因"></textarea>
+        </label>
+        <button type="submit" id="btn-submit-form">提交审核</button>
+      </form>
+      <div class="result" id="form-result" hidden></div>
+    </section>
+  </div>
+
+  <dialog id="confirm-dialog">
+    <h3>二次确认</h3>
+    <p>确定提交本次工单审核吗？</p>
+    <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <button type="button" id="btn-cancel-confirm" style="background:#64748B">取消</button>
+      <button type="button" id="btn-ok-confirm">确认继续</button>
+    </div>
+  </dialog>
+
+  <script>
+    document.getElementById('login-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const u = document.getElementById('username').value;
+      const p = document.getElementById('password').value;
+      const err = document.getElementById('login-error');
+      const res = document.getElementById('login-result');
+      if (u === 'admin' && p === 'demo-pass-123') {
+        err.hidden = true;
+        res.hidden = false;
+        res.textContent = `登录成功：欢迎 ${u}（已通过自动填写与点击验证）`;
+      } else {
+        res.hidden = true;
+        err.hidden = false;
+      }
+    });
+
+    const dialog = document.getElementById('confirm-dialog');
+    document.getElementById('work-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      dialog.showModal();
+    });
+    document.getElementById('btn-cancel-confirm').addEventListener('click', () => dialog.close());
+    document.getElementById('btn-ok-confirm').addEventListener('click', () => {
+      dialog.close();
+      const res = document.getElementById('form-result');
+      res.hidden = false;
+      res.textContent = `工单已提交：${document.getElementById('applicant').value} / 环境=${document.getElementById('env-select').value} / 备份=${document.getElementById('enable-backup').checked}`;
+    });
+  </script>
+</body>
+</html>
