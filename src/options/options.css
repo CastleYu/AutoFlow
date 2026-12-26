@@ -426,11 +426,11 @@ input.meta-pill {
   border: 0;
   background: transparent;
   text-align: left;
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 5px 8px;
+  border-radius: 5px;
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: center;
+  gap: 7px;
   cursor: pointer;
   color: var(--ink);
   transition: background 100ms ease;
@@ -438,12 +438,10 @@ input.meta-pill {
 .cs-option:hover { background: var(--subtle); }
 .cs-option.selected { background: var(--accent-soft); color: var(--accent); }
 
-.cs-opt-icon { margin-top: 1px; color: var(--muted); flex-shrink: 0; }
+.cs-opt-icon { color: var(--muted); flex-shrink: 0; display: inline-flex; }
 .cs-option.selected .cs-opt-icon { color: var(--accent); }
-.cs-opt-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.cs-opt-title { font-size: 12px; font-weight: 600; line-height: 1.3; }
-.cs-opt-desc { font-size: 11px; color: var(--muted); line-height: 1.3; }
-.cs-opt-check { margin-top: 2px; color: var(--accent); flex-shrink: 0; }
+.cs-opt-title { flex: 1; font-size: 12px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
+.cs-opt-check { color: var(--accent); flex-shrink: 0; display: inline-flex; }
 
 /* URL COMPOSITE ROWS */
 .url-list { display: flex; flex-direction: column; gap: 5px; }
@@ -640,6 +638,27 @@ input.meta-pill {
   font-size: 12px !important;
   outline: none !important;
 }
+
+.match-mode-btn {
+  flex-shrink: 0;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: var(--subtle);
+  color: var(--muted);
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+.match-mode-btn:hover { background: #E5E9F2; color: var(--ink); }
+.match-mode-btn.exact {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-left-color: #C7D7FE;
+}
+.match-mode-btn[hidden] { display: none; }
 
 .flow-arrow { color: #94A3B8; font-size: 12px; font-weight: 700; flex-shrink: 0; user-select: none; }
 

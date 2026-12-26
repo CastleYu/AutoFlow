@@ -210,6 +210,7 @@ function normalizeStep(step = {}) {
     id: step.id || makeId("s"),
     action: Object.values(ActionType).includes(step.action) ? step.action : ActionType.INPUT,
     selectorMode,
+    exactMatch: Boolean(step.exactMatch ?? selectorMode === SelectorMode.TEXT_EXACT),
     selector: String(step.selector ?? ""),
     value: String(step.value ?? ""),
     checked: Boolean(step.checked ?? true),
@@ -651,25 +652,17 @@ function createCustomSelect({ items, value, onChange, className = "", tip = "" }
       opt.className = `cs-option ${item.value === current ? "selected" : ""}`;
       opt.setAttribute("role", "option");
       opt.setAttribute("aria-selected", String(item.value === current));
+      if (item.desc) opt.dataset.tip = item.desc;
       const left = document.createElement("span");
       left.className = "cs-opt-icon";
-      if (item.icon) left.appendChild(icon(item.icon, 14, 2));
-      const body = document.createElement("span");
-      body.className = "cs-opt-body";
+      if (item.icon) left.appendChild(icon(item.icon, 13, 2));
       const t = document.createElement("span");
       t.className = "cs-opt-title";
       t.textContent = item.label;
-      body.appendChild(t);
-      if (item.desc) {
-        const d = document.createElement("span");
-        d.className = "cs-opt-desc";
-        d.textContent = item.desc;
-        body.appendChild(d);
-      }
       const checkWrap = document.createElement("span");
       checkWrap.className = "cs-opt-check";
       if (item.value === current) checkWrap.appendChild(icon("check", 13, 2.4));
-      opt.append(left, body, checkWrap);
+      opt.append(left, t, checkWrap);
       opt.addEventListener("click", (ev) => {
         ev.stopPropagation();
         const prev = current;
@@ -795,13 +788,12 @@ var MATCH_TYPE_ITEMS = [
   { value: MatchType.EXACT, label: "\u7CBE\u786E\u5339\u914D", desc: "\u7F51\u5740\u5FC5\u987B\u5B8C\u5168\u4E00\u81F4", icon: "check" }
 ];
 var SELECTOR_ITEMS = [
-  { value: SelectorMode.PLACEHOLDER, group: "\u8BED\u4E49\u5B9A\u4F4D\uFF08\u63A8\u8350\uFF0C\u65E0\u9700\u61C2\u4EE3\u7801\uFF09", label: "Placeholder", desc: "\u6309\u8F93\u5165\u6846\u63D0\u793A\u6587\u5B57\u91CC\u7684\u5173\u952E\u5B57\u5B9A\u4F4D\uFF0C\u5982\u201C\u5BC6\u7801\u201D", icon: "edit" },
-  { value: SelectorMode.LABEL_AFTER, group: "\u8BED\u4E49\u5B9A\u4F4D\uFF08\u63A8\u8350\uFF0C\u65E0\u9700\u61C2\u4EE3\u7801\uFF09", label: "Label \u540E\u8F93\u5165\u6846", desc: "\u627E\u8DDF\u5728\u67D0\u4E2A\u6807\u9898/\u6807\u7B7E\u540E\u9762\u7684\u8F93\u5165\u6846\u6216\u4E0B\u62C9\u6846", icon: "tag" },
-  { value: SelectorMode.TEXT_EXACT, group: "\u8BED\u4E49\u5B9A\u4F4D\uFF08\u63A8\u8350\uFF0C\u65E0\u9700\u61C2\u4EE3\u7801\uFF09", label: "\u6309\u94AE\u6587\u672C\u7B49\u4E8E", desc: "\u7CBE\u786E\u5339\u914D\u6309\u94AE\u4E0A\u7684\u5B8C\u6574\u6587\u5B57\uFF0C\u5982\u201C\u767B\u5F55\u201D", icon: "click" },
-  { value: SelectorMode.TEXT_CONTAINS, group: "\u8BED\u4E49\u5B9A\u4F4D\uFF08\u63A8\u8350\uFF0C\u65E0\u9700\u61C2\u4EE3\u7801\uFF09", label: "\u6309\u94AE\u6587\u672C\u5305\u542B", desc: "\u6A21\u7CCA\u5339\u914D\u6309\u94AE\u6587\u5B57\uFF0C\u5982\u5305\u542B\u201C\u786E\u8BA4\u201D", icon: "click" },
-  { value: SelectorMode.PARENT_TEXT_BUTTON, group: "\u8BED\u4E49\u5B9A\u4F4D\uFF08\u63A8\u8350\uFF0C\u65E0\u9700\u61C2\u4EE3\u7801\uFF09", label: "\u7236\u5C42\u7EA7\u6309\u94AE", desc: "\u652F\u6301\u201C\u5BB9\u5668\u6587\u672C >> \u6309\u94AE\u6587\u672C\u201D\u5B9A\u4F4D\u5F39\u7A97/\u5361\u7247\u5185\u6309\u94AE", icon: "layers" },
-  { value: SelectorMode.CSS, group: "\u6807\u51C6\u6280\u672F\u9009\u62E9\u5668", label: "CSS \u9009\u62E9\u5668", desc: '\u5982 #username\u3001input[name="pwd"]', icon: "code" },
-  { value: SelectorMode.XPATH, group: "\u6807\u51C6\u6280\u672F\u9009\u62E9\u5668", label: "XPath \u8DEF\u5F84", desc: '\u5982 //button[contains(text(),"\u767B\u5F55")]', icon: "crosshair" }
+  { value: SelectorMode.PLACEHOLDER, group: "\u8BED\u4E49\u5B9A\u4F4D", label: "Placeholder", desc: "\u6309\u8F93\u5165\u6846\u63D0\u793A\u6587\u5B57\u5B9A\u4F4D\uFF0C\u5982\u201C\u5BC6\u7801\u201D", icon: "edit" },
+  { value: SelectorMode.LABEL_AFTER, group: "\u8BED\u4E49\u5B9A\u4F4D", label: "Label \u540E\u8F93\u5165\u6846", desc: "\u627E\u8DDF\u5728\u6807\u9898/\u6807\u7B7E\u540E\u7684\u8F93\u5165\u6846\u6216\u4E0B\u62C9\u6846", icon: "tag" },
+  { value: SelectorMode.TEXT_CONTAINS, group: "\u8BED\u4E49\u5B9A\u4F4D", label: "\u6309\u94AE\u6587\u672C", desc: "\u6309\u6309\u94AE\u53EF\u89C1\u6587\u5B57\u5B9A\u4F4D\uFF08\u53F3\u4FA7\u53EF\u5207\u6362\u7B49\u4E8E/\u5305\u542B\uFF09", icon: "click" },
+  { value: SelectorMode.PARENT_TEXT_BUTTON, group: "\u8BED\u4E49\u5B9A\u4F4D", label: "\u7236\u5C42\u7EA7\u6309\u94AE", desc: "\u652F\u6301\u201C\u5BB9\u5668 >> \u6309\u94AE\u201D\u5B9A\u4F4D\u5F39\u7A97/\u5361\u7247\u5185\u6309\u94AE", icon: "layers" },
+  { value: SelectorMode.CSS, group: "\u6807\u51C6\u8BED\u6CD5", label: "CSS \u9009\u62E9\u5668", desc: '\u5982 #username\u3001input[name="pwd"]', icon: "code" },
+  { value: SelectorMode.XPATH, group: "\u6807\u51C6\u8BED\u6CD5", label: "XPath", desc: '\u5982 //button[contains(text(),"\u767B\u5F55")]', icon: "crosshair" }
 ];
 var ACTION_ITEMS = [
   { value: ActionType.INPUT, label: "\u8F93\u5165", desc: "\u81EA\u52A8\u5411\u8F93\u5165\u6846\u586B\u5165\u6587\u672C\u6216 {{\u53D8\u91CF}}", icon: "edit" },
@@ -1163,6 +1155,9 @@ function renderSteps() {
     num.textContent = String(idx + 1).padStart(2, "0");
     const selGroup = document.createElement("div");
     selGroup.className = "selector-group";
+    const isSemanticTextMode = (mode) => mode !== SelectorMode.CSS && mode !== SelectorMode.XPATH;
+    const getCanonicalMode = (mode) => mode === SelectorMode.TEXT_EXACT || mode === SelectorMode.TEXT ? SelectorMode.TEXT_CONTAINS : mode;
+    const isExact = () => Boolean(step.exactMatch || step.selectorMode === SelectorMode.TEXT_EXACT);
     const selInput = document.createElement("input");
     selInput.type = "text";
     selInput.className = "selector-input mono";
@@ -1171,16 +1166,41 @@ function renderSteps() {
     selInput.addEventListener("input", () => {
       step.selector = selInput.value;
     });
+    const matchToggleBtn = document.createElement("button");
+    matchToggleBtn.type = "button";
+    matchToggleBtn.className = "match-mode-btn";
+    const syncMatchToggle = () => {
+      const show = isSemanticTextMode(step.selectorMode);
+      matchToggleBtn.hidden = !show;
+      const exact = isExact();
+      matchToggleBtn.textContent = exact ? "\u7B49\u4E8E" : "\u5305\u542B";
+      matchToggleBtn.classList.toggle("exact", exact);
+      matchToggleBtn.dataset.tip = exact ? "\u5F53\u524D\uFF1A\u7CBE\u786E\u7B49\u4E8E\uFF08\u70B9\u51FB\u5207\u6362\u4E3A\u5305\u542B\u5339\u914D\uFF09" : "\u5F53\u524D\uFF1A\u6A21\u7CCA\u5305\u542B\uFF08\u70B9\u51FB\u5207\u6362\u4E3A\u7CBE\u786E\u7B49\u4E8E\uFF09";
+    };
+    matchToggleBtn.addEventListener("click", () => {
+      const nextExact = !isExact();
+      step.exactMatch = nextExact;
+      if (step.selectorMode === SelectorMode.TEXT_EXACT || step.selectorMode === SelectorMode.TEXT_CONTAINS || step.selectorMode === SelectorMode.TEXT) {
+        step.selectorMode = nextExact ? SelectorMode.TEXT_EXACT : SelectorMode.TEXT_CONTAINS;
+      }
+      syncMatchToggle();
+    });
     const modeSelect = createCustomSelect({
       items: SELECTOR_ITEMS,
-      value: step.selectorMode === SelectorMode.TEXT ? SelectorMode.TEXT_CONTAINS : step.selectorMode,
-      tip: "\u9009\u62E9\u5982\u4F55\u627E\u5230\u7F51\u9875\u4E0A\u7684\u8F93\u5165\u6846\u6216\u6309\u94AE\uFF08\u63A8\u8350\u4F18\u5148\u7528\u8BED\u4E49\u5B9A\u4F4D\uFF09",
+      value: getCanonicalMode(step.selectorMode),
+      tip: "\u9009\u62E9\u5982\u4F55\u627E\u5230\u7F51\u9875\u4E0A\u7684\u8F93\u5165\u6846\u6216\u6309\u94AE\uFF08\u60AC\u505C\u9009\u9879\u53EF\u67E5\u770B\u8BF4\u660E\uFF09",
       onChange: (val) => {
-        step.selectorMode = val;
-        selInput.placeholder = SELECTOR_PLACEHOLDERS[val] || "";
+        if (val === SelectorMode.TEXT_CONTAINS) {
+          step.selectorMode = step.exactMatch ? SelectorMode.TEXT_EXACT : SelectorMode.TEXT_CONTAINS;
+        } else {
+          step.selectorMode = val;
+        }
+        selInput.placeholder = SELECTOR_PLACEHOLDERS[step.selectorMode] || "";
+        syncMatchToggle();
       }
     });
-    selGroup.append(modeSelect, selInput);
+    syncMatchToggle();
+    selGroup.append(modeSelect, selInput, matchToggleBtn);
     const arrow = document.createElement("span");
     arrow.className = "flow-arrow";
     arrow.textContent = "\u2192";

@@ -63,13 +63,12 @@ const MATCH_TYPE_ITEMS = [
 ];
 
 const SELECTOR_ITEMS = [
-  { value: SelectorMode.PLACEHOLDER, group: '语义定位（推荐，无需懂代码）', label: 'Placeholder', desc: '按输入框提示文字里的关键字定位，如“密码”', icon: 'edit' },
-  { value: SelectorMode.LABEL_AFTER, group: '语义定位（推荐，无需懂代码）', label: 'Label 后输入框', desc: '找跟在某个标题/标签后面的输入框或下拉框', icon: 'tag' },
-  { value: SelectorMode.TEXT_EXACT, group: '语义定位（推荐，无需懂代码）', label: '按钮文本等于', desc: '精确匹配按钮上的完整文字，如“登录”', icon: 'click' },
-  { value: SelectorMode.TEXT_CONTAINS, group: '语义定位（推荐，无需懂代码）', label: '按钮文本包含', desc: '模糊匹配按钮文字，如包含“确认”', icon: 'click' },
-  { value: SelectorMode.PARENT_TEXT_BUTTON, group: '语义定位（推荐，无需懂代码）', label: '父层级按钮', desc: '支持“容器文本 >> 按钮文本”定位弹窗/卡片内按钮', icon: 'layers' },
-  { value: SelectorMode.CSS, group: '标准技术选择器', label: 'CSS 选择器', desc: '如 #username、input[name="pwd"]', icon: 'code' },
-  { value: SelectorMode.XPATH, group: '标准技术选择器', label: 'XPath 路径', desc: '如 //button[contains(text(),"登录")]', icon: 'crosshair' }
+  { value: SelectorMode.PLACEHOLDER, group: '语义定位', label: 'Placeholder', desc: '按输入框提示文字定位，如“密码”', icon: 'edit' },
+  { value: SelectorMode.LABEL_AFTER, group: '语义定位', label: 'Label 后输入框', desc: '找跟在标题/标签后的输入框或下拉框', icon: 'tag' },
+  { value: SelectorMode.TEXT_CONTAINS, group: '语义定位', label: '按钮文本', desc: '按按钮可见文字定位（右侧可切换等于/包含）', icon: 'click' },
+  { value: SelectorMode.PARENT_TEXT_BUTTON, group: '语义定位', label: '父层级按钮', desc: '支持“容器 >> 按钮”定位弹窗/卡片内按钮', icon: 'layers' },
+  { value: SelectorMode.CSS, group: '标准语法', label: 'CSS 选择器', desc: '如 #username、input[name="pwd"]', icon: 'code' },
+  { value: SelectorMode.XPATH, group: '标准语法', label: 'XPath', desc: '如 //button[contains(text(),"登录")]', icon: 'crosshair' }
 ];
 
 const ACTION_ITEMS = [
@@ -502,9 +501,20 @@ function renderSteps() {
     num.className = 'step-num';
     num.textContent = String(idx + 1).padStart(2, '0');
 
-    // 1. Unified Composite Selector (Fig 2 style)
+    // 1. Unified Composite Selector (Fig 2 style + inline Exact/Contains toggle!)
     const selGroup = document.createElement('div');
     selGroup.className = 'selector-group';
+
+    const isSemanticTextMode = (mode) =>
+      mode !== SelectorMode.CSS && mode !== SelectorMode.XPATH;
+
+    const getCanonicalMode = (mode) =>
+      mode === SelectorMode.TEXT_EXACT || mode === SelectorMode.TEXT
+        ? SelectorMode.TEXT_CONTAINS
+        : mode;
+
+    const isExact = () =>
+      Boolean(step.exactMatch || step.selectorMode === SelectorMode.TEXT_EXACT);
 
     const selInput = document.createElement('input');
     selInput.type = 'text';
@@ -515,17 +525,51 @@ function renderSteps() {
       step.selector = selInput.value;
     });
 
+    const matchToggleBtn = document.createElement('button');
+    matchToggleBtn.type = 'button';
+    matchToggleBtn.className = 'match-mode-btn';
+
+    const syncMatchToggle = () => {
+      const show = isSemanticTextMode(step.selectorMode);
+      matchToggleBtn.hidden = !show;
+      const exact = isExact();
+      matchToggleBtn.textContent = exact ? '等于' : '包含';
+      matchToggleBtn.classList.toggle('exact', exact);
+      matchToggleBtn.dataset.tip = exact
+        ? '当前：精确等于（点击切换为包含匹配）'
+        : '当前：模糊包含（点击切换为精确等于）';
+    };
+
+    matchToggleBtn.addEventListener('click', () => {
+      const nextExact = !isExact();
+      step.exactMatch = nextExact;
+      if (
+        step.selectorMode === SelectorMode.TEXT_EXACT ||
+        step.selectorMode === SelectorMode.TEXT_CONTAINS ||
+        step.selectorMode === SelectorMode.TEXT
+      ) {
+        step.selectorMode = nextExact ? SelectorMode.TEXT_EXACT : SelectorMode.TEXT_CONTAINS;
+      }
+      syncMatchToggle();
+    });
+
     const modeSelect = createCustomSelect({
       items: SELECTOR_ITEMS,
-      value: step.selectorMode === SelectorMode.TEXT ? SelectorMode.TEXT_CONTAINS : step.selectorMode,
-      tip: '选择如何找到网页上的输入框或按钮（推荐优先用语义定位）',
+      value: getCanonicalMode(step.selectorMode),
+      tip: '选择如何找到网页上的输入框或按钮（悬停选项可查看说明）',
       onChange: (val) => {
-        step.selectorMode = val;
-        selInput.placeholder = SELECTOR_PLACEHOLDERS[val] || '';
+        if (val === SelectorMode.TEXT_CONTAINS) {
+          step.selectorMode = step.exactMatch ? SelectorMode.TEXT_EXACT : SelectorMode.TEXT_CONTAINS;
+        } else {
+          step.selectorMode = val;
+        }
+        selInput.placeholder = SELECTOR_PLACEHOLDERS[step.selectorMode] || '';
+        syncMatchToggle();
       }
     });
 
-    selGroup.append(modeSelect, selInput);
+    syncMatchToggle();
+    selGroup.append(modeSelect, selInput, matchToggleBtn);
 
     const arrow = document.createElement('span');
     arrow.className = 'flow-arrow';

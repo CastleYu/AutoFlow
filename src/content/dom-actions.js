@@ -47,26 +47,28 @@ function getLabelText(el) {
     .trim();
 }
 
-function queryByPlaceholder(doc, keyword) {
+function queryByPlaceholder(doc, keyword, exactOnly = false) {
   const lower = keyword.toLowerCase();
   const candidates = Array.from(doc.querySelectorAll('input[placeholder], textarea[placeholder]')).filter(isVisible);
   const exact = candidates.find((el) => (el.getAttribute('placeholder') || '').trim().toLowerCase() === lower);
   if (exact) return exact;
+  if (exactOnly) return null;
   return (
     candidates.find((el) => (el.getAttribute('placeholder') || '').toLowerCase().includes(lower)) ||
     null
   );
 }
 
-function queryAfterLabel(doc, keyword) {
+function queryAfterLabel(doc, keyword, exactOnly = false) {
   const lower = keyword.toLowerCase();
+  const norm = (t) => t.replace(/[:：*]+$/, '').trim().toLowerCase();
 
   // 1. Standard <label> elements (for="id" or wrapped control)
   const labels = Array.from(doc.querySelectorAll('label')).filter(isVisible);
-  const matchLabel = (pred) => labels.find((lb) => pred(getLabelText(lb).toLowerCase()));
+  const matchLabel = (pred) => labels.find((lb) => pred(getLabelText(lb)));
   const matchedLabel =
-    matchLabel((t) => t === lower || t.replace(/[:：*]+$/, '').trim() === lower) ||
-    matchLabel((t) => t.includes(lower));
+    matchLabel((t) => norm(t) === lower) ||
+    (!exactOnly ? matchLabel((t) => t.toLowerCase().includes(lower)) : null);
 
   if (matchedLabel) {
     if (matchedLabel.control && isVisible(matchedLabel.control)) return matchedLabel.control;
@@ -85,7 +87,10 @@ function queryAfterLabel(doc, keyword) {
   )
     .filter((el) => isVisible(el) && !el.matches(FORM_CONTROL_QUERY))
     .map((el) => ({ el, text: getLabelText(el) }))
-    .filter(({ text }) => text.length > 0 && text.length <= 60 && text.toLowerCase().includes(lower))
+    .filter(({ text }) => {
+      if (text.length === 0 || text.length > 60) return false;
+      return exactOnly ? norm(text) === lower : text.toLowerCase().includes(lower);
+    })
     .sort((a, b) => a.text.length - b.text.length);
 
   for (const { el } of titleCandidates) {
@@ -121,8 +126,8 @@ function queryByButtonText(doc, keyword, exactOnly) {
   return candidates.find((el) => getLabelText(el).includes(keyword)) || null;
 }
 
-function queryParentTextButton(doc, raw) {
-  // Syntax A: "父容器文本 >> 按钮文本" (find smallest container with parent text, click button inside)
+function queryParentTextButton(doc, raw, exactOnly = false) {
+  // Syntax A: "父容器文本 >> 按钮文本"
   if (raw.includes('>>')) {
     const [parentText, btnText] = raw.split('>>').map((s) => s.trim());
     if (parentText) {
@@ -136,6 +141,7 @@ function queryParentTextButton(doc, raw) {
         if (!btnText) return btns[0];
         const exact = btns.find((b) => getLabelText(b) === btnText);
         if (exact) return exact;
+        if (exactOnly) continue;
         const partial = btns.find((b) => getLabelText(b).includes(btnText));
         if (partial) return partial;
       }
@@ -143,10 +149,13 @@ function queryParentTextButton(doc, raw) {
     return null;
   }
 
-  // Syntax B: "文本" -> find inner text element and climb to its parent button,
-  // OR find smallest container matching text and return its button.
+  // Syntax B: "文本" -> find inner text element and climb to its parent button
   const allEls = Array.from(doc.querySelectorAll('*'))
-    .filter((el) => isVisible(el) && getLabelText(el).includes(raw))
+    .filter((el) => {
+      if (!isVisible(el)) return false;
+      const t = getLabelText(el);
+      return exactOnly ? t === raw : t.includes(raw);
+    })
     .sort((a, b) => getLabelText(a).length - getLabelText(b).length);
 
   for (const el of allEls) {
@@ -164,19 +173,19 @@ function queryParentTextButton(doc, raw) {
   return null;
 }
 
-function queryInDoc(doc, raw, mode) {
+function queryInDoc(doc, raw, mode, exactOnly = false) {
   switch (mode) {
     case SelectorMode.PLACEHOLDER:
-      return queryByPlaceholder(doc, raw);
+      return queryByPlaceholder(doc, raw, exactOnly);
     case SelectorMode.LABEL_AFTER:
-      return queryAfterLabel(doc, raw);
+      return queryAfterLabel(doc, raw, exactOnly);
     case SelectorMode.TEXT_EXACT:
       return queryByButtonText(doc, raw, true);
     case SelectorMode.TEXT_CONTAINS:
     case SelectorMode.TEXT:
-      return queryByButtonText(doc, raw, false);
+      return queryByButtonText(doc, raw, exactOnly);
     case SelectorMode.PARENT_TEXT_BUTTON:
-      return queryParentTextButton(doc, raw);
+      return queryParentTextButton(doc, raw, exactOnly);
     case SelectorMode.XPATH: {
       try {
         const snap = doc.evaluate(raw, doc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
@@ -206,19 +215,19 @@ function queryInDoc(doc, raw, mode) {
   }
 }
 
-export function queryTarget(selector, mode = SelectorMode.CSS) {
+export function queryTarget(selector, mode = SelectorMode.CSS, exactOnly = false) {
   const raw = String(selector || '').trim();
   if (!raw) return null;
 
   for (const doc of getSearchDocs(document)) {
-    const found = queryInDoc(doc, raw, mode);
+    const found = queryInDoc(doc, raw, mode, exactOnly);
     if (found) return found;
   }
   return null;
 }
 
-export function waitForTarget(selector, mode, timeoutMs = 5000) {
-  const immediate = queryTarget(selector, mode);
+export function waitForTarget(selector, mode, timeoutMs = 5000, exactOnly = false) {
+  const immediate = queryTarget(selector, mode, exactOnly);
   if (immediate) return Promise.resolve(immediate);
 
   return new Promise((resolve) => {
@@ -232,7 +241,7 @@ export function waitForTarget(selector, mode, timeoutMs = 5000) {
     };
 
     const observer = new MutationObserver(() => {
-      const found = queryTarget(selector, mode);
+      const found = queryTarget(selector, mode, exactOnly);
       if (found) finish(found);
     });
 
@@ -243,7 +252,7 @@ export function waitForTarget(selector, mode, timeoutMs = 5000) {
       attributeFilter: ['open', 'hidden', 'class', 'style']
     });
 
-    const timer = setTimeout(() => finish(queryTarget(selector, mode)), timeoutMs);
+    const timer = setTimeout(() => finish(queryTarget(selector, mode, exactOnly)), timeoutMs);
   });
 }
 
@@ -374,9 +383,11 @@ function scrollTarget(el, val) {
 }
 
 async function runStepOnce(step, variables) {
+  const exactOnly = Boolean(step.exactMatch || step.selectorMode === SelectorMode.TEXT_EXACT);
+
   if (step.action === ActionType.WAIT) {
     if (step.selector?.trim()) {
-      const found = await waitForTarget(step.selector, step.selectorMode, step.waitTimeoutMs);
+      const found = await waitForTarget(step.selector, step.selectorMode, step.waitTimeoutMs, exactOnly);
       if (!found) throw new Error(`等待元素超时：${step.selector}`);
     }
     if (step.delayMs > 0) await sleep(step.delayMs);
@@ -397,7 +408,7 @@ async function runStepOnce(step, variables) {
     return;
   }
 
-  const el = await waitForTarget(step.selector, step.selectorMode, step.waitTimeoutMs);
+  const el = await waitForTarget(step.selector, step.selectorMode, step.waitTimeoutMs, exactOnly);
   if (!el) {
     throw new Error(`未找到目标元素：${step.selector}`);
   }

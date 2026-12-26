@@ -220,6 +220,7 @@ function normalizeStep(step = {}) {
     id: step.id || makeId("s"),
     action: Object.values(ActionType).includes(step.action) ? step.action : ActionType.INPUT,
     selectorMode,
+    exactMatch: Boolean(step.exactMatch ?? selectorMode === SelectorMode.TEXT_EXACT),
     selector: String(step.selector ?? ""),
     value: String(step.value ?? ""),
     checked: Boolean(step.checked ?? true),

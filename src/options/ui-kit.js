@@ -85,29 +85,21 @@ export function createCustomSelect({ items, value, onChange, className = '', tip
       opt.className = `cs-option ${item.value === current ? 'selected' : ''}`;
       opt.setAttribute('role', 'option');
       opt.setAttribute('aria-selected', String(item.value === current));
+      if (item.desc) opt.dataset.tip = item.desc;
 
       const left = document.createElement('span');
       left.className = 'cs-opt-icon';
-      if (item.icon) left.appendChild(icon(item.icon, 14, 2));
+      if (item.icon) left.appendChild(icon(item.icon, 13, 2));
 
-      const body = document.createElement('span');
-      body.className = 'cs-opt-body';
       const t = document.createElement('span');
       t.className = 'cs-opt-title';
       t.textContent = item.label;
-      body.appendChild(t);
-      if (item.desc) {
-        const d = document.createElement('span');
-        d.className = 'cs-opt-desc';
-        d.textContent = item.desc;
-        body.appendChild(d);
-      }
 
       const checkWrap = document.createElement('span');
       checkWrap.className = 'cs-opt-check';
       if (item.value === current) checkWrap.appendChild(icon('check', 13, 2.4));
 
-      opt.append(left, body, checkWrap);
+      opt.append(left, t, checkWrap);
       opt.addEventListener('click', (ev) => {
         ev.stopPropagation();
         const prev = current;
