@@ -27,9 +27,9 @@ let rules = [];
 let selectedId = null;
 let draftRule = null;
 let lastPick = null;
+const expandedSteps = new Set();
 
 const elCards = document.getElementById('rule-cards');
-const elStats = document.getElementById('header-stats');
 const elSearch = document.getElementById('search-rules');
 const elFilterGroup = document.getElementById('filter-group');
 const elExportGroup = document.getElementById('export-group');
@@ -38,11 +38,13 @@ const elForm = document.getElementById('rule-form');
 const elErrors = document.getElementById('form-errors');
 const elUrlList = document.getElementById('url-matches-list');
 const elVarsList = document.getElementById('vars-list');
+const elVarsDrawer = document.getElementById('vars-drawer');
+const elVarsCountMeta = document.getElementById('vars-count-meta');
 const elStepsList = document.getElementById('steps-list');
 const elToast = document.getElementById('page-toast');
+const elTesterDrawer = document.getElementById('tester-drawer');
 const elTesterInput = document.getElementById('url-tester-input');
 const elTesterResult = document.getElementById('url-tester-result');
-const elInspectorLogs = document.getElementById('inspector-logs');
 const elTemplateDialog = document.getElementById('template-dialog');
 const elDeleteDialog = document.getElementById('delete-dialog');
 
@@ -51,27 +53,27 @@ const MATCH_TYPE_OPTIONS = [
   [MatchType.WILDCARD, '通配符 (*)'],
   [MatchType.KEYWORD, '关键字 (&&)'],
   [MatchType.REGEX, '正则表达式'],
-  [MatchType.PREFIX, '前缀匹配'],
-  [MatchType.EXACT, '精确匹配']
+  [MatchType.PREFIX, '前缀'],
+  [MatchType.EXACT, '精确']
 ];
 
 const MATCH_PLACEHOLDERS = {
   [MatchType.IP]: '192.168.3.0/24:8080 或 192.168.3.* 或 192.168.3.10-192.168.3.50',
   [MatchType.WILDCARD]: 'http://192.168.3.*:8080/login*',
-  [MatchType.KEYWORD]: 'login && admin（多个关键字用 && 连接）',
+  [MatchType.KEYWORD]: 'login && admin',
   [MatchType.REGEX]: '^https?://192\\.168\\.\\d+\\.\\d+:8080/login',
   [MatchType.PREFIX]: 'http://192.168.3.23:8080/admin/',
   [MatchType.EXACT]: 'http://192.168.3.23:8080/login'
 };
 
 const SELECTOR_PLACEHOLDERS = {
-  [SelectorMode.PLACEHOLDER]: '输入 placeholder 关键字，如 密码 / 请输入账号',
-  [SelectorMode.LABEL_AFTER]: '输入标题文本，如 用户名 / 申请人 / 发布环境',
+  [SelectorMode.PLACEHOLDER]: 'placeholder 关键字，如 账号 / 密码',
+  [SelectorMode.LABEL_AFTER]: 'Label 标题文本，如 申请人 / 发布环境',
   [SelectorMode.TEXT_EXACT]: '按钮完整文本，如 登录',
-  [SelectorMode.TEXT_CONTAINS]: '按钮包含的文本，如 确认 / 提交',
-  [SelectorMode.PARENT_TEXT_BUTTON]: '父层级文本或 "容器文本 >> 按钮文本"，如 二次确认 >> 确认继续',
-  [SelectorMode.CSS]: 'CSS 选择器，如 #username 或 input[name="user"]',
-  [SelectorMode.XPATH]: 'XPath 路径，如 //button[contains(text(),"登录")]'
+  [SelectorMode.TEXT_CONTAINS]: '按钮包含文本，如 确认 / 提交',
+  [SelectorMode.PARENT_TEXT_BUTTON]: '父文本或 "容器 >> 按钮"，如 二次确认 >> 确认继续',
+  [SelectorMode.CSS]: 'CSS 选择器，如 #username',
+  [SelectorMode.XPATH]: 'XPath，如 //button[contains(text(),"登录")]'
 };
 
 function notify(msg) {
@@ -80,7 +82,7 @@ function notify(msg) {
   clearTimeout(notify._t);
   notify._t = setTimeout(() => {
     elToast.hidden = true;
-  }, 2600);
+  }, 2400);
 }
 
 function createSelect(options, value, onChange) {
@@ -100,20 +102,20 @@ function createGroupedSelectorSelect(value, onChange) {
   const sel = document.createElement('select');
   const groups = [
     {
-      label: '高级语义选择器',
+      label: '语义选择器',
       items: [
         [SelectorMode.PLACEHOLDER, 'Placeholder 含关键字'],
-        [SelectorMode.LABEL_AFTER, 'Label 标题后输入框'],
+        [SelectorMode.LABEL_AFTER, 'Label 后输入框'],
         [SelectorMode.TEXT_EXACT, '按钮文本等于'],
         [SelectorMode.TEXT_CONTAINS, '按钮文本包含'],
-        [SelectorMode.PARENT_TEXT_BUTTON, '含文本的父层级按钮']
+        [SelectorMode.PARENT_TEXT_BUTTON, '父层级按钮']
       ]
     },
     {
       label: '标准选择器',
       items: [
         [SelectorMode.CSS, 'CSS 选择器'],
-        [SelectorMode.XPATH, 'XPath 路径']
+        [SelectorMode.XPATH, 'XPath']
       ]
     }
   ];
@@ -133,10 +135,16 @@ function createGroupedSelectorSelect(value, onChange) {
   return sel;
 }
 
-function updateStatsAndGroups() {
-  const enabledCount = rules.filter((r) => r.enabled).length;
-  elStats.textContent = `启用 ${enabledCount} / 共 ${rules.length} 条`;
+function hasStepAdvancedConfig(step) {
+  return (
+    (step.when?.type && step.when.type !== ConditionType.NONE) ||
+    (step.repeatCount && step.repeatCount > 1) ||
+    (step.retryCount && step.retryCount > 0) ||
+    (step.onError && step.onError !== ErrorPolicy.STOP)
+  );
+}
 
+function updateGroupSelects() {
   const groups = Array.from(new Set(rules.map((r) => r.group).filter(Boolean))).sort();
   for (const sel of [elFilterGroup, elExportGroup]) {
     const prev = sel.value;
@@ -175,35 +183,34 @@ function renderSidebar() {
     const empty = document.createElement('div');
     empty.className = 'muted-text';
     empty.style.padding = '16px';
-    empty.textContent = '暂无匹配规则';
+    empty.textContent = '暂无规则';
     elCards.appendChild(empty);
     return;
   }
 
   for (const rule of filtered) {
     const urlList = getRuleUrlMatches(rule);
-    const card = document.createElement('div');
-    card.className = `rule-card ${rule.id === selectedId ? 'selected' : ''}`;
-    card.addEventListener('click', () => selectRule(rule.id));
+    const item = document.createElement('div');
+    item.className = `rule-item ${rule.id === selectedId ? 'selected' : ''}`;
+    item.addEventListener('click', () => selectRule(rule.id));
 
     const top = document.createElement('div');
-    top.className = 'rule-card-top';
+    top.className = 'rule-item-top';
 
     const titleWrap = document.createElement('div');
-    titleWrap.className = 'rule-card-title';
+    titleWrap.className = 'rule-item-title';
     const dot = document.createElement('span');
-    dot.className = `status-dot ${rule.enabled ? 'on' : ''}`;
+    dot.className = `dot ${rule.enabled ? 'on' : ''}`;
     const name = document.createElement('span');
-    name.className = 'rule-card-name';
+    name.className = 'rule-item-name';
     name.textContent = rule.name;
     titleWrap.append(dot, name);
 
-    const cloneMini = document.createElement('button');
-    cloneMini.type = 'button';
-    cloneMini.className = 'mini-action';
-    cloneMini.textContent = '复制';
-    cloneMini.title = '复制此自动化规则';
-    cloneMini.addEventListener('click', async (e) => {
+    const cloneBtn = document.createElement('button');
+    cloneBtn.type = 'button';
+    cloneBtn.className = 'clone-mini';
+    cloneBtn.textContent = '复制';
+    cloneBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
       const copy = cloneRuleForInstance(rule);
       rules.unshift(copy);
@@ -212,37 +219,26 @@ function renderSidebar() {
       notify(`已复制「${rule.name}」`);
     });
 
-    top.append(titleWrap, cloneMini);
+    top.append(titleWrap, cloneBtn);
 
-    const pat = document.createElement('div');
-    pat.className = 'rule-card-pattern mono';
-    pat.textContent = urlList[0]?.pattern || '(未配置网址)';
+    const sub = document.createElement('div');
+    sub.className = 'rule-item-sub mono';
+    const more = urlList.length > 1 ? ` (+${urlList.length - 1})` : '';
+    sub.textContent = `${urlList[0]?.pattern || '未设网址'}${more}`;
 
-    const foot = document.createElement('div');
-    foot.className = 'rule-card-foot';
-    foot.textContent = `${rule.group} · ${urlList.length} 网址 · ${rule.steps.length} 步`;
-
-    card.append(top, pat, foot);
-    elCards.appendChild(card);
+    item.append(top, sub);
+    elCards.appendChild(item);
   }
 }
 
 function runUrlTester() {
-  const testUrl = elTesterInput.value.trim();
   if (!draftRule) return;
-
+  const testUrl = elTesterInput.value.trim();
   const rows = elUrlList.querySelectorAll('.url-row');
   if (!testUrl) {
-    elTesterResult.textContent = '输入网址后将实时标出命中的规则行';
-    elTesterResult.className = 'tester-summary';
-    rows.forEach((row) => {
-      row.classList.remove('hit');
-      const tag = row.querySelector('.hit-tag');
-      if (tag) {
-        tag.textContent = '待测';
-        tag.className = 'hit-tag';
-      }
-    });
+    elTesterResult.textContent = '等待输入';
+    elTesterResult.className = 'tester-badge';
+    rows.forEach((r) => r.classList.remove('hit'));
     return;
   }
 
@@ -250,23 +246,15 @@ function runUrlTester() {
   draftRule.urlMatches.forEach((m, idx) => {
     const matched = matchUrl(testUrl, m);
     if (matched) hits.push(idx + 1);
-    const row = rows[idx];
-    if (row) {
-      row.classList.toggle('hit', matched);
-      const tag = row.querySelector('.hit-tag');
-      if (tag) {
-        tag.textContent = matched ? '命中' : '未中';
-        tag.className = `hit-tag ${matched ? 'ok' : ''}`;
-      }
-    }
+    rows[idx]?.classList.toggle('hit', matched);
   });
 
   if (hits.length > 0) {
-    elTesterResult.textContent = `匹配成功：命中第 ${hits.join('、')} 条网址规则`;
-    elTesterResult.className = 'tester-summary hit';
+    elTesterResult.textContent = `命中第 ${hits.join('、')} 条`;
+    elTesterResult.className = 'tester-badge hit';
   } else {
-    elTesterResult.textContent = '未命中当前自动化的任何网址规则';
-    elTesterResult.className = 'tester-summary miss';
+    elTesterResult.textContent = '未命中';
+    elTesterResult.className = 'tester-badge miss';
   }
 }
 
@@ -280,10 +268,6 @@ function renderUrlMatches() {
   draftRule.urlMatches.forEach((m, idx) => {
     const row = document.createElement('div');
     row.className = 'url-row';
-
-    const num = document.createElement('span');
-    num.className = 'url-idx';
-    num.textContent = `#${idx + 1}`;
 
     const patInput = document.createElement('input');
     patInput.type = 'text';
@@ -301,22 +285,11 @@ function renderUrlMatches() {
       runUrlTester();
     });
 
-    const noteInput = document.createElement('input');
-    noteInput.type = 'text';
-    noteInput.value = m.note || '';
-    noteInput.placeholder = '备注（如 测试服 A）';
-    noteInput.addEventListener('input', () => {
-      draftRule.urlMatches[idx].note = noteInput.value;
-    });
-
-    const hitTag = document.createElement('span');
-    hitTag.className = 'hit-tag';
-    hitTag.textContent = '待测';
-
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
-    delBtn.className = 'btn sm danger';
-    delBtn.textContent = '移除';
+    delBtn.className = 'icon-btn del';
+    delBtn.textContent = '×';
+    delBtn.title = '移除此网址规则';
     delBtn.disabled = draftRule.urlMatches.length <= 1;
     delBtn.addEventListener('click', () => {
       draftRule.urlMatches.splice(idx, 1);
@@ -324,7 +297,7 @@ function renderUrlMatches() {
       runUrlTester();
     });
 
-    row.append(num, typeSel, patInput, noteInput, hitTag, delBtn);
+    row.append(typeSel, patInput, delBtn);
     elUrlList.appendChild(row);
   });
 
@@ -334,13 +307,8 @@ function renderUrlMatches() {
 function renderVariables() {
   elVarsList.textContent = '';
   if (!draftRule) return;
-  if (draftRule.variables.length === 0) {
-    const p = document.createElement('div');
-    p.className = 'muted-text';
-    p.textContent = '暂无变量。可将 username、password 等抽离为变量，方便复制规则后只改账密。';
-    elVarsList.appendChild(p);
-    return;
-  }
+  const count = draftRule.variables.length;
+  elVarsCountMeta.textContent = count > 0 ? `${count} 个变量` : '未配置';
 
   draftRule.variables.forEach((v, idx) => {
     const row = document.createElement('div');
@@ -356,7 +324,7 @@ function renderVariables() {
 
     const valInput = document.createElement('input');
     valInput.type = v.secret ? 'password' : 'text';
-    valInput.placeholder = '变量值（可嵌套 {{$date}}）';
+    valInput.placeholder = '值（支持 {{$date}} {{$rand:6}}）';
     valInput.value = v.value;
     valInput.addEventListener('input', () => {
       draftRule.variables[idx].value = valInput.value;
@@ -383,8 +351,8 @@ function renderVariables() {
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
-    delBtn.className = 'btn sm danger';
-    delBtn.textContent = '移除';
+    delBtn.className = 'icon-btn del';
+    delBtn.textContent = '×';
     delBtn.addEventListener('click', () => {
       draftRule.variables.splice(idx, 1);
       renderVariables();
@@ -400,13 +368,13 @@ function renderSteps() {
   if (!draftRule) return;
 
   const actionOpts = [
-    [ActionType.INPUT, '填写输入 (input)'],
-    [ActionType.CLICK, '点击按钮 (click)'],
-    [ActionType.CHECK, '勾选/单选 (check)'],
-    [ActionType.SELECT, '下拉选择 (select)'],
-    [ActionType.KEYPRESS, '按键触发 (keypress)'],
-    [ActionType.SCROLL, '滚动页面 (scroll)'],
-    [ActionType.WAIT, '等待元素/延时 (wait)']
+    [ActionType.INPUT, '输入'],
+    [ActionType.CLICK, '点击'],
+    [ActionType.CHECK, '勾选'],
+    [ActionType.SELECT, '下拉选择'],
+    [ActionType.KEYPRESS, '按键'],
+    [ActionType.SCROLL, '滚动'],
+    [ActionType.WAIT, '等待']
   ];
   const errorOpts = [
     [ErrorPolicy.STOP, '失败停止'],
@@ -414,90 +382,31 @@ function renderSteps() {
     [ErrorPolicy.RELOAD, '刷新重试']
   ];
   const condOpts = [
-    [ConditionType.NONE, '无条件（始终执行）'],
+    [ConditionType.NONE, '无前置条件'],
     [ConditionType.EXISTS, '条件元素可见'],
-    [ConditionType.NOT_EXISTS, '条件元素不存在/隐藏'],
+    [ConditionType.NOT_EXISTS, '条件元素不存在'],
     [ConditionType.VALUE_EQUALS, '元素值等于'],
     [ConditionType.VALUE_CONTAINS, '元素值包含'],
-    [ConditionType.CHECKED, '复选框已勾选'],
-    [ConditionType.UNCHECKED, '复选框未勾选'],
-    [ConditionType.TEXT_CONTAINS, '元素文本包含']
+    [ConditionType.CHECKED, '已勾选'],
+    [ConditionType.UNCHECKED, '未勾选'],
+    [ConditionType.TEXT_CONTAINS, '文本包含']
   ];
 
   draftRule.steps.forEach((step, idx) => {
-    const card = document.createElement('div');
-    card.className = 'step-card';
+    const wrap = document.createElement('div');
+    wrap.className = 'step-row-wrap';
 
-    const top = document.createElement('div');
-    top.className = 'step-top';
-    const badge = document.createElement('span');
-    badge.className = 'step-badge';
-    badge.textContent = `STEP ${idx + 1}`;
+    const main = document.createElement('div');
+    main.className = 'step-main';
 
-    const ops = document.createElement('div');
-    ops.className = 'step-ops';
+    const num = document.createElement('span');
+    num.className = 'step-num';
+    num.textContent = String(idx + 1);
 
-    if (lastPick?.selector) {
-      const pasteBtn = document.createElement('button');
-      pasteBtn.type = 'button';
-      pasteBtn.className = 'btn sm';
-      pasteBtn.textContent = '填入拾取';
-      pasteBtn.addEventListener('click', () => {
-        if (step.selectorMode === SelectorMode.XPATH && lastPick.xpath) {
-          step.selector = lastPick.xpath;
-        } else {
-          step.selectorMode = SelectorMode.CSS;
-          step.selector = lastPick.selector;
-        }
-        renderSteps();
-      });
-      ops.appendChild(pasteBtn);
-    }
-
-    const upBtn = document.createElement('button');
-    upBtn.type = 'button';
-    upBtn.className = 'btn sm';
-    upBtn.textContent = '上移';
-    upBtn.disabled = idx === 0;
-    upBtn.addEventListener('click', () => {
-      [draftRule.steps[idx - 1], draftRule.steps[idx]] = [draftRule.steps[idx], draftRule.steps[idx - 1]];
+    const actionSel = createSelect(actionOpts, step.action, (val) => {
+      step.action = val;
       renderSteps();
     });
-
-    const downBtn = document.createElement('button');
-    downBtn.type = 'button';
-    downBtn.className = 'btn sm';
-    downBtn.textContent = '下移';
-    downBtn.disabled = idx === draftRule.steps.length - 1;
-    downBtn.addEventListener('click', () => {
-      [draftRule.steps[idx + 1], draftRule.steps[idx]] = [draftRule.steps[idx], draftRule.steps[idx + 1]];
-      renderSteps();
-    });
-
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'btn sm danger';
-    delBtn.textContent = '删除';
-    delBtn.addEventListener('click', () => {
-      draftRule.steps.splice(idx, 1);
-      renderSteps();
-    });
-
-    ops.append(upBtn, downBtn, delBtn);
-    top.append(badge, ops);
-
-    const grid = document.createElement('div');
-    grid.className = 'step-grid';
-
-    const fAction = document.createElement('label');
-    fAction.className = 'field';
-    fAction.append(
-      Object.assign(document.createElement('span'), { textContent: '操作类型' }),
-      createSelect(actionOpts, step.action, (val) => {
-        step.action = val;
-        renderSteps();
-      })
-    );
 
     const selInput = document.createElement('input');
     selInput.type = 'text';
@@ -508,146 +417,175 @@ function renderSteps() {
       step.selector = selInput.value;
     });
 
-    const fMode = document.createElement('label');
-    fMode.className = 'field';
-    fMode.append(
-      Object.assign(document.createElement('span'), { textContent: '定位方式' }),
-      createGroupedSelectorSelect(step.selectorMode, (val) => {
-        step.selectorMode = val;
-        selInput.placeholder = SELECTOR_PLACEHOLDERS[val] || '';
-      })
-    );
+    const modeSel = createGroupedSelectorSelect(step.selectorMode, (val) => {
+      step.selectorMode = val;
+      selInput.placeholder = SELECTOR_PLACEHOLDERS[val] || '';
+    });
 
-    const fSel = document.createElement('label');
-    fSel.className = 'field';
-    fSel.append(Object.assign(document.createElement('span'), { textContent: '目标选择器 / 语义关键字' }), selInput);
-
-    const fVal = document.createElement('label');
-    fVal.className = 'field';
+    let valControl;
     if (step.action === ActionType.CHECK) {
-      fVal.append(
-        Object.assign(document.createElement('span'), { textContent: '勾选状态' }),
-        createSelect(
-          [
-            ['true', '勾选 (checked)'],
-            ['false', '取消勾选 (unchecked)']
-          ],
-          String(step.checked),
-          (v) => {
-            step.checked = v === 'true';
-          }
-        )
+      valControl = createSelect(
+        [
+          ['true', '勾选'],
+          ['false', '取消勾选']
+        ],
+        String(step.checked),
+        (v) => {
+          step.checked = v === 'true';
+        }
       );
     } else if (step.action === ActionType.CLICK || step.action === ActionType.WAIT) {
-      const dummy = document.createElement('input');
-      dummy.type = 'text';
-      dummy.disabled = true;
-      dummy.placeholder = step.action === ActionType.CLICK ? '点击操作无需填写值' : '等待目标元素或延时';
-      fVal.append(Object.assign(document.createElement('span'), { textContent: '值' }), dummy);
+      valControl = document.createElement('input');
+      valControl.type = 'text';
+      valControl.disabled = true;
+      valControl.placeholder = step.action === ActionType.CLICK ? '—' : `${step.waitTimeoutMs}ms`;
     } else {
-      const valInput = document.createElement('input');
-      valInput.type = 'text';
-      valInput.value = step.value;
-      valInput.placeholder =
+      valControl = document.createElement('input');
+      valControl.type = 'text';
+      valControl.value = step.value;
+      valControl.placeholder =
         step.action === ActionType.SELECT
-          ? '选项 value 或文本'
+          ? '选项值或文本'
           : step.action === ActionType.KEYPRESS
-            ? 'Enter / Tab / Escape'
+            ? 'Enter / Escape'
             : step.action === ActionType.SCROLL
-              ? 'bottom / top / 像素值'
-              : '支持 {{变量}} 与 {{$date}} {{$rand:6}}';
-      valInput.addEventListener('input', () => {
-        step.value = valInput.value;
+              ? 'bottom / top / 像素'
+              : '输入内容或 {{变量}}';
+      valControl.addEventListener('input', () => {
+        step.value = valControl.value;
       });
-      fVal.append(Object.assign(document.createElement('span'), { textContent: '输入值 / 选项' }), valInput);
     }
 
-    grid.append(fAction, fMode, fSel, fVal);
+    const actions = document.createElement('div');
+    actions.className = 'step-actions';
 
-    const extra = document.createElement('div');
-    extra.className = 'step-extra';
-
-    const delayInput = document.createElement('input');
-    delayInput.type = 'number';
-    delayInput.min = '0';
-    delayInput.value = String(step.delayMs);
-    delayInput.addEventListener('input', () => {
-      step.delayMs = Math.max(0, Number(delayInput.value) || 0);
-    });
-    const delayLabel = document.createElement('label');
-    delayLabel.append(document.createTextNode('延时(ms)'), delayInput);
-
-    const timeoutInput = document.createElement('input');
-    timeoutInput.type = 'number';
-    timeoutInput.min = '200';
-    timeoutInput.step = '200';
-    timeoutInput.value = String(step.waitTimeoutMs);
-    timeoutInput.addEventListener('input', () => {
-      step.waitTimeoutMs = Math.max(200, Number(timeoutInput.value) || 200);
-    });
-    const timeoutLabel = document.createElement('label');
-    timeoutLabel.append(document.createTextNode('超时(ms)'), timeoutInput);
-
-    const repeatInput = document.createElement('input');
-    repeatInput.type = 'number';
-    repeatInput.min = '1';
-    repeatInput.max = '50';
-    repeatInput.value = String(step.repeatCount ?? 1);
-    repeatInput.addEventListener('input', () => {
-      step.repeatCount = Math.min(50, Math.max(1, Number(repeatInput.value) || 1));
-    });
-    const repeatLabel = document.createElement('label');
-    repeatLabel.append(document.createTextNode('重复'), repeatInput);
-
-    const retryInput = document.createElement('input');
-    retryInput.type = 'number';
-    retryInput.min = '0';
-    retryInput.max = '20';
-    retryInput.value = String(step.retryCount ?? 0);
-    retryInput.addEventListener('input', () => {
-      step.retryCount = Math.min(20, Math.max(0, Number(retryInput.value) || 0));
-    });
-    const retryLabel = document.createElement('label');
-    retryLabel.append(document.createTextNode('重试'), retryInput);
-
-    const errSelect = createSelect(errorOpts, step.onError || ErrorPolicy.STOP, (val) => {
-      step.onError = val;
-      step.optional = val === ErrorPolicy.SKIP;
-    });
-    const errLabel = document.createElement('label');
-    errLabel.append(document.createTextNode('失败策略'), errSelect);
-
-    extra.append(delayLabel, timeoutLabel, repeatLabel, retryLabel, errLabel);
-
-    const details = document.createElement('details');
-    details.className = 'cond-box';
-    if (step.when?.type && step.when.type !== ConditionType.NONE) {
-      details.open = true;
+    const isOpen = expandedSteps.has(step.id);
+    const advBtn = document.createElement('button');
+    advBtn.type = 'button';
+    advBtn.className = `icon-btn ${isOpen ? 'active' : ''}`;
+    advBtn.title = '高级选项（条件、重试、延时）';
+    advBtn.textContent = '⚙';
+    if (hasStepAdvancedConfig(step)) {
+      const dot = document.createElement('span');
+      dot.className = 'adv-dot';
+      advBtn.appendChild(dot);
     }
-    const summary = document.createElement('summary');
-    summary.textContent =
-      step.when?.type && step.when.type !== ConditionType.NONE
-        ? `前置条件：已启用 (${step.when.type})`
-        : '前置条件（可选：按表单值或元素状态决定是否执行此步）';
 
-    const condGrid = document.createElement('div');
-    condGrid.className = 'cond-grid';
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'icon-btn';
+    upBtn.textContent = '↑';
+    upBtn.title = '上移';
+    upBtn.disabled = idx === 0;
+    upBtn.addEventListener('click', () => {
+      [draftRule.steps[idx - 1], draftRule.steps[idx]] = [draftRule.steps[idx], draftRule.steps[idx - 1]];
+      renderSteps();
+    });
 
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'icon-btn';
+    downBtn.textContent = '↓';
+    downBtn.title = '下移';
+    downBtn.disabled = idx === draftRule.steps.length - 1;
+    downBtn.addEventListener('click', () => {
+      [draftRule.steps[idx + 1], draftRule.steps[idx]] = [draftRule.steps[idx], draftRule.steps[idx + 1]];
+      renderSteps();
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'icon-btn del';
+    delBtn.textContent = '×';
+    delBtn.title = '删除步骤';
+    delBtn.addEventListener('click', () => {
+      expandedSteps.delete(step.id);
+      draftRule.steps.splice(idx, 1);
+      renderSteps();
+    });
+
+    actions.append(advBtn, upBtn, downBtn, delBtn);
+    main.append(num, actionSel, modeSel, selInput, valControl, actions);
+
+    // On-demand advanced drawer for this step
+    const adv = document.createElement('div');
+    adv.className = 'step-adv';
+    adv.hidden = !isOpen;
+
+    advBtn.addEventListener('click', () => {
+      if (expandedSteps.has(step.id)) {
+        expandedSteps.delete(step.id);
+        adv.hidden = true;
+        advBtn.classList.remove('active');
+      } else {
+        expandedSteps.add(step.id);
+        adv.hidden = false;
+        advBtn.classList.add('active');
+      }
+    });
+
+    const line1 = document.createElement('div');
+    line1.className = 'adv-line';
+
+    const mkNum = (labelText, val, min, max, onInput) => {
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.min = String(min);
+      if (max != null) inp.max = String(max);
+      inp.value = String(val);
+      inp.addEventListener('input', () => onInput(Number(inp.value) || 0));
+      const lb = document.createElement('label');
+      lb.append(document.createTextNode(labelText), inp);
+      return lb;
+    };
+
+    line1.append(
+      mkNum('延时(ms)', step.delayMs, 0, null, (n) => { step.delayMs = Math.max(0, n); }),
+      mkNum('超时(ms)', step.waitTimeoutMs, 200, null, (n) => { step.waitTimeoutMs = Math.max(200, n); }),
+      mkNum('重复', step.repeatCount ?? 1, 1, 50, (n) => { step.repeatCount = Math.min(50, Math.max(1, n)); }),
+      mkNum('重试', step.retryCount ?? 0, 0, 20, (n) => { step.retryCount = Math.min(20, Math.max(0, n)); })
+    );
+
+    const errLb = document.createElement('label');
+    errLb.append(
+      document.createTextNode('失败策略'),
+      createSelect(errorOpts, step.onError || ErrorPolicy.STOP, (val) => {
+        step.onError = val;
+        step.optional = val === ErrorPolicy.SKIP;
+      })
+    );
+    line1.appendChild(errLb);
+
+    if (lastPick?.selector) {
+      const pasteBtn = document.createElement('button');
+      pasteBtn.type = 'button';
+      pasteBtn.className = 'btn sm';
+      pasteBtn.textContent = '填入上次拾取';
+      pasteBtn.addEventListener('click', () => {
+        if (step.selectorMode === SelectorMode.XPATH && lastPick.xpath) {
+          step.selector = lastPick.xpath;
+        } else {
+          step.selectorMode = SelectorMode.CSS;
+          step.selector = lastPick.selector;
+        }
+        renderSteps();
+      });
+      line1.appendChild(pasteBtn);
+    }
+
+    const condLine = document.createElement('div');
+    condLine.className = 'cond-line';
     const cType = createSelect(condOpts, step.when?.type || ConditionType.NONE, (val) => {
       step.when = { ...(step.when || {}), type: val };
-      summary.textContent =
-        val !== ConditionType.NONE ? `前置条件：已启用 (${val})` : '前置条件（可选）';
     });
-
     const cSel = document.createElement('input');
     cSel.type = 'text';
     cSel.className = 'mono';
-    cSel.placeholder = '条件元素 CSS 或 XPath，如 #env-select';
+    cSel.placeholder = '前置条件元素 CSS / XPath';
     cSel.value = step.when?.selector || '';
     cSel.addEventListener('input', () => {
       step.when = { ...(step.when || {}), selector: cSel.value };
     });
-
     const cVal = document.createElement('input');
     cVal.type = 'text';
     cVal.placeholder = '期望值或文本';
@@ -655,65 +593,33 @@ function renderSteps() {
     cVal.addEventListener('input', () => {
       step.when = { ...(step.when || {}), value: cVal.value };
     });
+    condLine.append(cType, cSel, cVal);
 
-    condGrid.append(cType, cSel, cVal);
-    details.append(summary, condGrid);
-
-    card.append(top, grid, extra, details);
-    elStepsList.appendChild(card);
+    adv.append(line1, condLine);
+    wrap.append(main, adv);
+    elStepsList.appendChild(wrap);
   });
-}
-
-async function renderInspectorLogs(ruleId) {
-  elInspectorLogs.textContent = '';
-  const all = await Store.getLogs();
-  const mine = ruleId ? all.filter((l) => l.ruleId === ruleId).slice(0, 6) : [];
-  if (mine.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'muted-text';
-    empty.textContent = '当前规则暂无执行记录';
-    elInspectorLogs.appendChild(empty);
-    return;
-  }
-  for (const log of mine) {
-    const item = document.createElement('div');
-    item.className = 'mini-log-item';
-    const head = document.createElement('div');
-    head.className = 'mini-log-head';
-    const pill = document.createElement('span');
-    pill.className = `pill ${log.status === RunStatus.SUCCESS ? 'ok' : log.status === RunStatus.FAILED ? 'err' : ''}`;
-    pill.textContent = log.status;
-    const t = document.createElement('span');
-    t.className = 'muted-text';
-    t.textContent = new Date(log.time).toLocaleTimeString('zh-CN', { hour12: false });
-    head.append(pill, t);
-    const sum = document.createElement('div');
-    sum.className = 'mini-log-summary';
-    sum.textContent = log.summary || '-';
-    item.append(head, sum);
-    elInspectorLogs.appendChild(item);
-  }
 }
 
 function bindEditor(rule) {
   draftRule = structuredClone(rule);
+  expandedSteps.clear();
   elEditorEmpty.hidden = true;
   elForm.hidden = false;
   elErrors.hidden = true;
 
-  document.getElementById('editor-title').textContent = draftRule.name;
-  document.getElementById('editor-meta').textContent = `ID: ${draftRule.id}`;
-  document.getElementById('f-enabled').checked = draftRule.enabled;
   document.getElementById('f-name').value = draftRule.name;
+  document.getElementById('f-enabled').checked = draftRule.enabled;
   document.getElementById('f-group').value = draftRule.group;
   document.getElementById('f-trigger').value = draftRule.triggerMode;
   document.getElementById('f-cooldown').value = String(draftRule.cooldownMs);
   document.getElementById('f-notes').value = draftRule.notes;
 
+  elVarsDrawer.open = draftRule.variables.length > 0;
+
   renderUrlMatches();
   renderVariables();
   renderSteps();
-  renderInspectorLogs(draftRule.id);
 }
 
 function selectRule(id) {
@@ -726,13 +632,12 @@ function selectRule(id) {
     elEditorEmpty.hidden = false;
     elForm.hidden = true;
     draftRule = null;
-    renderInspectorLogs(null);
   }
 }
 
 async function persistRules() {
   rules = await Store.saveRules(rules);
-  updateStatsAndGroups();
+  updateGroupSelects();
   renderSidebar();
 }
 
@@ -805,22 +710,15 @@ document.getElementById('set-show-toast').addEventListener('change', async (e) =
   await Store.saveSettings({ showToast: e.target.checked });
 });
 
-// Dynamic token chips click to copy
-document.getElementById('token-chips').addEventListener('click', async (e) => {
-  const chip = e.target.closest('.chip');
-  if (!chip) return;
-  try {
-    await navigator.clipboard.writeText(chip.dataset.token);
-    notify(`已复制 ${chip.dataset.token}`);
-  } catch {
-    notify(`表达式：${chip.dataset.token}`);
-  }
-});
-
-// Search, filter & tester
+// Search, filter & inline URL tester toggle
 elSearch.addEventListener('input', renderSidebar);
 elFilterGroup.addEventListener('change', renderSidebar);
 elTesterInput.addEventListener('input', runUrlTester);
+
+document.getElementById('btn-toggle-tester').addEventListener('click', () => {
+  elTesterDrawer.hidden = !elTesterDrawer.hidden;
+  if (!elTesterDrawer.hidden) elTesterInput.focus();
+});
 
 // Add rule
 document.getElementById('btn-add-rule').addEventListener('click', async () => {
@@ -828,7 +726,7 @@ document.getElementById('btn-add-rule').addEventListener('click', async () => {
     id: makeId('rule'),
     name: '新建自动化规则',
     group: elFilterGroup.value || '默认分组',
-    urlMatches: [{ type: MatchType.IP, pattern: '192.168.3.*:8080', note: '内网实例' }],
+    urlMatches: [{ type: MatchType.IP, pattern: '192.168.3.*:8080' }],
     steps: [normalizeStep({ action: ActionType.INPUT, selectorMode: SelectorMode.PLACEHOLDER, selector: '账号', value: '' })]
   });
   rules.unshift(newRule);
@@ -854,14 +752,14 @@ document.getElementById('btn-add-template').addEventListener('click', () => {
     const useBtn = document.createElement('button');
     useBtn.type = 'button';
     useBtn.className = 'btn primary sm';
-    useBtn.textContent = '导入预设';
+    useBtn.textContent = '使用';
     useBtn.addEventListener('click', async () => {
       const created = cloneRuleForInstance(tpl, { name: tpl.name });
       rules.unshift(created);
       await persistRules();
       selectRule(created.id);
       elTemplateDialog.close();
-      notify(`已创建预设「${created.name}」`);
+      notify(`已创建「${created.name}」`);
     });
 
     item.append(info, useBtn);
@@ -874,10 +772,10 @@ document.getElementById('btn-close-template').addEventListener('click', () => {
   elTemplateDialog.close();
 });
 
-// Add URL rule / variable / step
+// Add URL / variable / step
 document.getElementById('btn-add-url').addEventListener('click', () => {
   if (!draftRule) return;
-  draftRule.urlMatches.push(normalizeUrlMatch({ type: MatchType.IP, pattern: '', note: '' }));
+  draftRule.urlMatches.push(normalizeUrlMatch({ type: MatchType.IP, pattern: '' }));
   renderUrlMatches();
 });
 
@@ -925,7 +823,7 @@ elForm.addEventListener('submit', async (e) => {
 
   await persistRules();
   selectRule(updated.id);
-  notify('规则已保存');
+  notify('已保存');
 });
 
 // Clone rule
@@ -935,13 +833,13 @@ document.getElementById('btn-clone-rule').addEventListener('click', async () => 
   rules.unshift(copy);
   await persistRules();
   selectRule(copy.id);
-  notify('已复制自动化，修改目标网址或变量后保存即可');
+  notify('已复制规则');
 });
 
 // Delete rule
 document.getElementById('btn-delete-rule').addEventListener('click', () => {
   if (!draftRule) return;
-  document.getElementById('delete-dialog-msg').textContent = `删除「${draftRule.name}」后无法撤销，确定继续吗？`;
+  document.getElementById('delete-dialog-msg').textContent = `确定删除「${draftRule.name}」吗？`;
   elDeleteDialog.showModal();
 });
 
@@ -956,7 +854,7 @@ document.getElementById('btn-confirm-delete').addEventListener('click', async ()
   await persistRules();
   elDeleteDialog.close();
   selectRule(rules[0]?.id || null);
-  notify('规则已删除');
+  notify('已删除');
 });
 
 // Export / Import
@@ -976,12 +874,12 @@ document.getElementById('btn-export-download').addEventListener('click', () => {
   a.download = `autoflow-rules-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
-  notify('已导出 JSON 文件');
+  notify('已导出 JSON');
 });
 
 document.getElementById('btn-export-copy').addEventListener('click', async () => {
   await navigator.clipboard.writeText(buildExportJson());
-  notify('已复制规则 JSON 到剪贴板');
+  notify('已复制到剪贴板');
 });
 
 document.getElementById('import-file').addEventListener('change', async (e) => {
@@ -1011,13 +909,12 @@ document.getElementById('btn-import-run').addEventListener('click', async () => 
   }
 });
 
-// Logs buttons
+// Logs
 document.getElementById('btn-refresh-logs').addEventListener('click', renderLogs);
 document.getElementById('btn-clear-logs').addEventListener('click', async () => {
   await Store.clearLogs();
   await renderLogs();
-  await renderInspectorLogs(selectedId);
-  notify('已清空执行日志');
+  notify('已清空日志');
 });
 
 // Init
@@ -1034,7 +931,7 @@ async function init() {
   }
 
   rules = await Store.getRules();
-  updateStatsAndGroups();
+  updateGroupSelects();
   renderSidebar();
 
   const params = new URLSearchParams(location.search);
@@ -1042,7 +939,7 @@ async function init() {
   if (editId && rules.some((r) => r.id === editId)) {
     selectRule(editId);
     history.replaceState(null, '', location.pathname);
-    notify('已加载刚录制的规则，可继续调整后保存');
+    notify('已加载录制的规则');
     return;
   }
   const newUrl = params.get('newUrl');
@@ -1054,7 +951,7 @@ async function init() {
       id: makeId('rule'),
       name: `规则 · ${host}`,
       group: '当前站点',
-      urlMatches: [{ type: MatchType.PREFIX, pattern: newUrl.split('?')[0], note: '当前页面' }],
+      urlMatches: [{ type: MatchType.PREFIX, pattern: newUrl.split('?')[0] }],
       steps: [normalizeStep({ action: ActionType.INPUT, selectorMode: SelectorMode.PLACEHOLDER, selector: '', value: '' })]
     });
     rules.unshift(created);

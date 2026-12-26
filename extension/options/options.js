@@ -534,8 +534,8 @@ var rules = [];
 var selectedId = null;
 var draftRule = null;
 var lastPick = null;
+var expandedSteps = /* @__PURE__ */ new Set();
 var elCards = document.getElementById("rule-cards");
-var elStats = document.getElementById("header-stats");
 var elSearch = document.getElementById("search-rules");
 var elFilterGroup = document.getElementById("filter-group");
 var elExportGroup = document.getElementById("export-group");
@@ -544,11 +544,13 @@ var elForm = document.getElementById("rule-form");
 var elErrors = document.getElementById("form-errors");
 var elUrlList = document.getElementById("url-matches-list");
 var elVarsList = document.getElementById("vars-list");
+var elVarsDrawer = document.getElementById("vars-drawer");
+var elVarsCountMeta = document.getElementById("vars-count-meta");
 var elStepsList = document.getElementById("steps-list");
 var elToast = document.getElementById("page-toast");
+var elTesterDrawer = document.getElementById("tester-drawer");
 var elTesterInput = document.getElementById("url-tester-input");
 var elTesterResult = document.getElementById("url-tester-result");
-var elInspectorLogs = document.getElementById("inspector-logs");
 var elTemplateDialog = document.getElementById("template-dialog");
 var elDeleteDialog = document.getElementById("delete-dialog");
 var MATCH_TYPE_OPTIONS = [
@@ -556,25 +558,25 @@ var MATCH_TYPE_OPTIONS = [
   [MatchType.WILDCARD, "\u901A\u914D\u7B26 (*)"],
   [MatchType.KEYWORD, "\u5173\u952E\u5B57 (&&)"],
   [MatchType.REGEX, "\u6B63\u5219\u8868\u8FBE\u5F0F"],
-  [MatchType.PREFIX, "\u524D\u7F00\u5339\u914D"],
-  [MatchType.EXACT, "\u7CBE\u786E\u5339\u914D"]
+  [MatchType.PREFIX, "\u524D\u7F00"],
+  [MatchType.EXACT, "\u7CBE\u786E"]
 ];
 var MATCH_PLACEHOLDERS = {
   [MatchType.IP]: "192.168.3.0/24:8080 \u6216 192.168.3.* \u6216 192.168.3.10-192.168.3.50",
   [MatchType.WILDCARD]: "http://192.168.3.*:8080/login*",
-  [MatchType.KEYWORD]: "login && admin\uFF08\u591A\u4E2A\u5173\u952E\u5B57\u7528 && \u8FDE\u63A5\uFF09",
+  [MatchType.KEYWORD]: "login && admin",
   [MatchType.REGEX]: "^https?://192\\.168\\.\\d+\\.\\d+:8080/login",
   [MatchType.PREFIX]: "http://192.168.3.23:8080/admin/",
   [MatchType.EXACT]: "http://192.168.3.23:8080/login"
 };
 var SELECTOR_PLACEHOLDERS = {
-  [SelectorMode.PLACEHOLDER]: "\u8F93\u5165 placeholder \u5173\u952E\u5B57\uFF0C\u5982 \u5BC6\u7801 / \u8BF7\u8F93\u5165\u8D26\u53F7",
-  [SelectorMode.LABEL_AFTER]: "\u8F93\u5165\u6807\u9898\u6587\u672C\uFF0C\u5982 \u7528\u6237\u540D / \u7533\u8BF7\u4EBA / \u53D1\u5E03\u73AF\u5883",
+  [SelectorMode.PLACEHOLDER]: "placeholder \u5173\u952E\u5B57\uFF0C\u5982 \u8D26\u53F7 / \u5BC6\u7801",
+  [SelectorMode.LABEL_AFTER]: "Label \u6807\u9898\u6587\u672C\uFF0C\u5982 \u7533\u8BF7\u4EBA / \u53D1\u5E03\u73AF\u5883",
   [SelectorMode.TEXT_EXACT]: "\u6309\u94AE\u5B8C\u6574\u6587\u672C\uFF0C\u5982 \u767B\u5F55",
-  [SelectorMode.TEXT_CONTAINS]: "\u6309\u94AE\u5305\u542B\u7684\u6587\u672C\uFF0C\u5982 \u786E\u8BA4 / \u63D0\u4EA4",
-  [SelectorMode.PARENT_TEXT_BUTTON]: '\u7236\u5C42\u7EA7\u6587\u672C\u6216 "\u5BB9\u5668\u6587\u672C >> \u6309\u94AE\u6587\u672C"\uFF0C\u5982 \u4E8C\u6B21\u786E\u8BA4 >> \u786E\u8BA4\u7EE7\u7EED',
-  [SelectorMode.CSS]: 'CSS \u9009\u62E9\u5668\uFF0C\u5982 #username \u6216 input[name="user"]',
-  [SelectorMode.XPATH]: 'XPath \u8DEF\u5F84\uFF0C\u5982 //button[contains(text(),"\u767B\u5F55")]'
+  [SelectorMode.TEXT_CONTAINS]: "\u6309\u94AE\u5305\u542B\u6587\u672C\uFF0C\u5982 \u786E\u8BA4 / \u63D0\u4EA4",
+  [SelectorMode.PARENT_TEXT_BUTTON]: '\u7236\u6587\u672C\u6216 "\u5BB9\u5668 >> \u6309\u94AE"\uFF0C\u5982 \u4E8C\u6B21\u786E\u8BA4 >> \u786E\u8BA4\u7EE7\u7EED',
+  [SelectorMode.CSS]: "CSS \u9009\u62E9\u5668\uFF0C\u5982 #username",
+  [SelectorMode.XPATH]: 'XPath\uFF0C\u5982 //button[contains(text(),"\u767B\u5F55")]'
 };
 function notify(msg) {
   elToast.textContent = msg;
@@ -582,7 +584,7 @@ function notify(msg) {
   clearTimeout(notify._t);
   notify._t = setTimeout(() => {
     elToast.hidden = true;
-  }, 2600);
+  }, 2400);
 }
 function createSelect(options, value, onChange) {
   const sel = document.createElement("select");
@@ -600,20 +602,20 @@ function createGroupedSelectorSelect(value, onChange) {
   const sel = document.createElement("select");
   const groups = [
     {
-      label: "\u9AD8\u7EA7\u8BED\u4E49\u9009\u62E9\u5668",
+      label: "\u8BED\u4E49\u9009\u62E9\u5668",
       items: [
         [SelectorMode.PLACEHOLDER, "Placeholder \u542B\u5173\u952E\u5B57"],
-        [SelectorMode.LABEL_AFTER, "Label \u6807\u9898\u540E\u8F93\u5165\u6846"],
+        [SelectorMode.LABEL_AFTER, "Label \u540E\u8F93\u5165\u6846"],
         [SelectorMode.TEXT_EXACT, "\u6309\u94AE\u6587\u672C\u7B49\u4E8E"],
         [SelectorMode.TEXT_CONTAINS, "\u6309\u94AE\u6587\u672C\u5305\u542B"],
-        [SelectorMode.PARENT_TEXT_BUTTON, "\u542B\u6587\u672C\u7684\u7236\u5C42\u7EA7\u6309\u94AE"]
+        [SelectorMode.PARENT_TEXT_BUTTON, "\u7236\u5C42\u7EA7\u6309\u94AE"]
       ]
     },
     {
       label: "\u6807\u51C6\u9009\u62E9\u5668",
       items: [
         [SelectorMode.CSS, "CSS \u9009\u62E9\u5668"],
-        [SelectorMode.XPATH, "XPath \u8DEF\u5F84"]
+        [SelectorMode.XPATH, "XPath"]
       ]
     }
   ];
@@ -632,9 +634,10 @@ function createGroupedSelectorSelect(value, onChange) {
   sel.addEventListener("change", () => onChange(sel.value));
   return sel;
 }
-function updateStatsAndGroups() {
-  const enabledCount = rules.filter((r) => r.enabled).length;
-  elStats.textContent = `\u542F\u7528 ${enabledCount} / \u5171 ${rules.length} \u6761`;
+function hasStepAdvancedConfig(step) {
+  return step.when?.type && step.when.type !== ConditionType.NONE || step.repeatCount && step.repeatCount > 1 || step.retryCount && step.retryCount > 0 || step.onError && step.onError !== ErrorPolicy.STOP;
+}
+function updateGroupSelects() {
   const groups = Array.from(new Set(rules.map((r) => r.group).filter(Boolean))).sort();
   for (const sel of [elFilterGroup, elExportGroup]) {
     const prev = sel.value;
@@ -666,31 +669,30 @@ function renderSidebar() {
     const empty = document.createElement("div");
     empty.className = "muted-text";
     empty.style.padding = "16px";
-    empty.textContent = "\u6682\u65E0\u5339\u914D\u89C4\u5219";
+    empty.textContent = "\u6682\u65E0\u89C4\u5219";
     elCards.appendChild(empty);
     return;
   }
   for (const rule of filtered) {
     const urlList = getRuleUrlMatches(rule);
-    const card = document.createElement("div");
-    card.className = `rule-card ${rule.id === selectedId ? "selected" : ""}`;
-    card.addEventListener("click", () => selectRule(rule.id));
+    const item = document.createElement("div");
+    item.className = `rule-item ${rule.id === selectedId ? "selected" : ""}`;
+    item.addEventListener("click", () => selectRule(rule.id));
     const top = document.createElement("div");
-    top.className = "rule-card-top";
+    top.className = "rule-item-top";
     const titleWrap = document.createElement("div");
-    titleWrap.className = "rule-card-title";
+    titleWrap.className = "rule-item-title";
     const dot = document.createElement("span");
-    dot.className = `status-dot ${rule.enabled ? "on" : ""}`;
+    dot.className = `dot ${rule.enabled ? "on" : ""}`;
     const name = document.createElement("span");
-    name.className = "rule-card-name";
+    name.className = "rule-item-name";
     name.textContent = rule.name;
     titleWrap.append(dot, name);
-    const cloneMini = document.createElement("button");
-    cloneMini.type = "button";
-    cloneMini.className = "mini-action";
-    cloneMini.textContent = "\u590D\u5236";
-    cloneMini.title = "\u590D\u5236\u6B64\u81EA\u52A8\u5316\u89C4\u5219";
-    cloneMini.addEventListener("click", async (e) => {
+    const cloneBtn = document.createElement("button");
+    cloneBtn.type = "button";
+    cloneBtn.className = "clone-mini";
+    cloneBtn.textContent = "\u590D\u5236";
+    cloneBtn.addEventListener("click", async (e) => {
       e.stopPropagation();
       const copy = cloneRuleForInstance(rule);
       rules.unshift(copy);
@@ -698,54 +700,37 @@ function renderSidebar() {
       selectRule(copy.id);
       notify(`\u5DF2\u590D\u5236\u300C${rule.name}\u300D`);
     });
-    top.append(titleWrap, cloneMini);
-    const pat = document.createElement("div");
-    pat.className = "rule-card-pattern mono";
-    pat.textContent = urlList[0]?.pattern || "(\u672A\u914D\u7F6E\u7F51\u5740)";
-    const foot = document.createElement("div");
-    foot.className = "rule-card-foot";
-    foot.textContent = `${rule.group} \xB7 ${urlList.length} \u7F51\u5740 \xB7 ${rule.steps.length} \u6B65`;
-    card.append(top, pat, foot);
-    elCards.appendChild(card);
+    top.append(titleWrap, cloneBtn);
+    const sub = document.createElement("div");
+    sub.className = "rule-item-sub mono";
+    const more = urlList.length > 1 ? ` (+${urlList.length - 1})` : "";
+    sub.textContent = `${urlList[0]?.pattern || "\u672A\u8BBE\u7F51\u5740"}${more}`;
+    item.append(top, sub);
+    elCards.appendChild(item);
   }
 }
 function runUrlTester() {
-  const testUrl = elTesterInput.value.trim();
   if (!draftRule) return;
+  const testUrl = elTesterInput.value.trim();
   const rows = elUrlList.querySelectorAll(".url-row");
   if (!testUrl) {
-    elTesterResult.textContent = "\u8F93\u5165\u7F51\u5740\u540E\u5C06\u5B9E\u65F6\u6807\u51FA\u547D\u4E2D\u7684\u89C4\u5219\u884C";
-    elTesterResult.className = "tester-summary";
-    rows.forEach((row) => {
-      row.classList.remove("hit");
-      const tag = row.querySelector(".hit-tag");
-      if (tag) {
-        tag.textContent = "\u5F85\u6D4B";
-        tag.className = "hit-tag";
-      }
-    });
+    elTesterResult.textContent = "\u7B49\u5F85\u8F93\u5165";
+    elTesterResult.className = "tester-badge";
+    rows.forEach((r) => r.classList.remove("hit"));
     return;
   }
   const hits = [];
   draftRule.urlMatches.forEach((m, idx) => {
     const matched = matchUrl(testUrl, m);
     if (matched) hits.push(idx + 1);
-    const row = rows[idx];
-    if (row) {
-      row.classList.toggle("hit", matched);
-      const tag = row.querySelector(".hit-tag");
-      if (tag) {
-        tag.textContent = matched ? "\u547D\u4E2D" : "\u672A\u4E2D";
-        tag.className = `hit-tag ${matched ? "ok" : ""}`;
-      }
-    }
+    rows[idx]?.classList.toggle("hit", matched);
   });
   if (hits.length > 0) {
-    elTesterResult.textContent = `\u5339\u914D\u6210\u529F\uFF1A\u547D\u4E2D\u7B2C ${hits.join("\u3001")} \u6761\u7F51\u5740\u89C4\u5219`;
-    elTesterResult.className = "tester-summary hit";
+    elTesterResult.textContent = `\u547D\u4E2D\u7B2C ${hits.join("\u3001")} \u6761`;
+    elTesterResult.className = "tester-badge hit";
   } else {
-    elTesterResult.textContent = "\u672A\u547D\u4E2D\u5F53\u524D\u81EA\u52A8\u5316\u7684\u4EFB\u4F55\u7F51\u5740\u89C4\u5219";
-    elTesterResult.className = "tester-summary miss";
+    elTesterResult.textContent = "\u672A\u547D\u4E2D";
+    elTesterResult.className = "tester-badge miss";
   }
 }
 function renderUrlMatches() {
@@ -757,9 +742,6 @@ function renderUrlMatches() {
   draftRule.urlMatches.forEach((m, idx) => {
     const row = document.createElement("div");
     row.className = "url-row";
-    const num = document.createElement("span");
-    num.className = "url-idx";
-    num.textContent = `#${idx + 1}`;
     const patInput = document.createElement("input");
     patInput.type = "text";
     patInput.className = "mono";
@@ -774,27 +756,18 @@ function renderUrlMatches() {
       patInput.placeholder = MATCH_PLACEHOLDERS[val] || "";
       runUrlTester();
     });
-    const noteInput = document.createElement("input");
-    noteInput.type = "text";
-    noteInput.value = m.note || "";
-    noteInput.placeholder = "\u5907\u6CE8\uFF08\u5982 \u6D4B\u8BD5\u670D A\uFF09";
-    noteInput.addEventListener("input", () => {
-      draftRule.urlMatches[idx].note = noteInput.value;
-    });
-    const hitTag = document.createElement("span");
-    hitTag.className = "hit-tag";
-    hitTag.textContent = "\u5F85\u6D4B";
     const delBtn = document.createElement("button");
     delBtn.type = "button";
-    delBtn.className = "btn sm danger";
-    delBtn.textContent = "\u79FB\u9664";
+    delBtn.className = "icon-btn del";
+    delBtn.textContent = "\xD7";
+    delBtn.title = "\u79FB\u9664\u6B64\u7F51\u5740\u89C4\u5219";
     delBtn.disabled = draftRule.urlMatches.length <= 1;
     delBtn.addEventListener("click", () => {
       draftRule.urlMatches.splice(idx, 1);
       renderUrlMatches();
       runUrlTester();
     });
-    row.append(num, typeSel, patInput, noteInput, hitTag, delBtn);
+    row.append(typeSel, patInput, delBtn);
     elUrlList.appendChild(row);
   });
   runUrlTester();
@@ -802,13 +775,8 @@ function renderUrlMatches() {
 function renderVariables() {
   elVarsList.textContent = "";
   if (!draftRule) return;
-  if (draftRule.variables.length === 0) {
-    const p = document.createElement("div");
-    p.className = "muted-text";
-    p.textContent = "\u6682\u65E0\u53D8\u91CF\u3002\u53EF\u5C06 username\u3001password \u7B49\u62BD\u79BB\u4E3A\u53D8\u91CF\uFF0C\u65B9\u4FBF\u590D\u5236\u89C4\u5219\u540E\u53EA\u6539\u8D26\u5BC6\u3002";
-    elVarsList.appendChild(p);
-    return;
-  }
+  const count = draftRule.variables.length;
+  elVarsCountMeta.textContent = count > 0 ? `${count} \u4E2A\u53D8\u91CF` : "\u672A\u914D\u7F6E";
   draftRule.variables.forEach((v, idx) => {
     const row = document.createElement("div");
     row.className = "var-row";
@@ -821,7 +789,7 @@ function renderVariables() {
     });
     const valInput = document.createElement("input");
     valInput.type = v.secret ? "password" : "text";
-    valInput.placeholder = "\u53D8\u91CF\u503C\uFF08\u53EF\u5D4C\u5957 {{$date}}\uFF09";
+    valInput.placeholder = "\u503C\uFF08\u652F\u6301 {{$date}} {{$rand:6}}\uFF09";
     valInput.value = v.value;
     valInput.addEventListener("input", () => {
       draftRule.variables[idx].value = valInput.value;
@@ -845,8 +813,8 @@ function renderVariables() {
     });
     const delBtn = document.createElement("button");
     delBtn.type = "button";
-    delBtn.className = "btn sm danger";
-    delBtn.textContent = "\u79FB\u9664";
+    delBtn.className = "icon-btn del";
+    delBtn.textContent = "\xD7";
     delBtn.addEventListener("click", () => {
       draftRule.variables.splice(idx, 1);
       renderVariables();
@@ -859,13 +827,13 @@ function renderSteps() {
   elStepsList.textContent = "";
   if (!draftRule) return;
   const actionOpts = [
-    [ActionType.INPUT, "\u586B\u5199\u8F93\u5165 (input)"],
-    [ActionType.CLICK, "\u70B9\u51FB\u6309\u94AE (click)"],
-    [ActionType.CHECK, "\u52FE\u9009/\u5355\u9009 (check)"],
-    [ActionType.SELECT, "\u4E0B\u62C9\u9009\u62E9 (select)"],
-    [ActionType.KEYPRESS, "\u6309\u952E\u89E6\u53D1 (keypress)"],
-    [ActionType.SCROLL, "\u6EDA\u52A8\u9875\u9762 (scroll)"],
-    [ActionType.WAIT, "\u7B49\u5F85\u5143\u7D20/\u5EF6\u65F6 (wait)"]
+    [ActionType.INPUT, "\u8F93\u5165"],
+    [ActionType.CLICK, "\u70B9\u51FB"],
+    [ActionType.CHECK, "\u52FE\u9009"],
+    [ActionType.SELECT, "\u4E0B\u62C9\u9009\u62E9"],
+    [ActionType.KEYPRESS, "\u6309\u952E"],
+    [ActionType.SCROLL, "\u6EDA\u52A8"],
+    [ActionType.WAIT, "\u7B49\u5F85"]
   ];
   const errorOpts = [
     [ErrorPolicy.STOP, "\u5931\u8D25\u505C\u6B62"],
@@ -873,30 +841,165 @@ function renderSteps() {
     [ErrorPolicy.RELOAD, "\u5237\u65B0\u91CD\u8BD5"]
   ];
   const condOpts = [
-    [ConditionType.NONE, "\u65E0\u6761\u4EF6\uFF08\u59CB\u7EC8\u6267\u884C\uFF09"],
+    [ConditionType.NONE, "\u65E0\u524D\u7F6E\u6761\u4EF6"],
     [ConditionType.EXISTS, "\u6761\u4EF6\u5143\u7D20\u53EF\u89C1"],
-    [ConditionType.NOT_EXISTS, "\u6761\u4EF6\u5143\u7D20\u4E0D\u5B58\u5728/\u9690\u85CF"],
+    [ConditionType.NOT_EXISTS, "\u6761\u4EF6\u5143\u7D20\u4E0D\u5B58\u5728"],
     [ConditionType.VALUE_EQUALS, "\u5143\u7D20\u503C\u7B49\u4E8E"],
     [ConditionType.VALUE_CONTAINS, "\u5143\u7D20\u503C\u5305\u542B"],
-    [ConditionType.CHECKED, "\u590D\u9009\u6846\u5DF2\u52FE\u9009"],
-    [ConditionType.UNCHECKED, "\u590D\u9009\u6846\u672A\u52FE\u9009"],
-    [ConditionType.TEXT_CONTAINS, "\u5143\u7D20\u6587\u672C\u5305\u542B"]
+    [ConditionType.CHECKED, "\u5DF2\u52FE\u9009"],
+    [ConditionType.UNCHECKED, "\u672A\u52FE\u9009"],
+    [ConditionType.TEXT_CONTAINS, "\u6587\u672C\u5305\u542B"]
   ];
   draftRule.steps.forEach((step, idx) => {
-    const card = document.createElement("div");
-    card.className = "step-card";
-    const top = document.createElement("div");
-    top.className = "step-top";
-    const badge = document.createElement("span");
-    badge.className = "step-badge";
-    badge.textContent = `STEP ${idx + 1}`;
-    const ops = document.createElement("div");
-    ops.className = "step-ops";
+    const wrap = document.createElement("div");
+    wrap.className = "step-row-wrap";
+    const main = document.createElement("div");
+    main.className = "step-main";
+    const num = document.createElement("span");
+    num.className = "step-num";
+    num.textContent = String(idx + 1);
+    const actionSel = createSelect(actionOpts, step.action, (val) => {
+      step.action = val;
+      renderSteps();
+    });
+    const selInput = document.createElement("input");
+    selInput.type = "text";
+    selInput.className = "mono";
+    selInput.value = step.selector;
+    selInput.placeholder = SELECTOR_PLACEHOLDERS[step.selectorMode] || "";
+    selInput.addEventListener("input", () => {
+      step.selector = selInput.value;
+    });
+    const modeSel = createGroupedSelectorSelect(step.selectorMode, (val) => {
+      step.selectorMode = val;
+      selInput.placeholder = SELECTOR_PLACEHOLDERS[val] || "";
+    });
+    let valControl;
+    if (step.action === ActionType.CHECK) {
+      valControl = createSelect(
+        [
+          ["true", "\u52FE\u9009"],
+          ["false", "\u53D6\u6D88\u52FE\u9009"]
+        ],
+        String(step.checked),
+        (v) => {
+          step.checked = v === "true";
+        }
+      );
+    } else if (step.action === ActionType.CLICK || step.action === ActionType.WAIT) {
+      valControl = document.createElement("input");
+      valControl.type = "text";
+      valControl.disabled = true;
+      valControl.placeholder = step.action === ActionType.CLICK ? "\u2014" : `${step.waitTimeoutMs}ms`;
+    } else {
+      valControl = document.createElement("input");
+      valControl.type = "text";
+      valControl.value = step.value;
+      valControl.placeholder = step.action === ActionType.SELECT ? "\u9009\u9879\u503C\u6216\u6587\u672C" : step.action === ActionType.KEYPRESS ? "Enter / Escape" : step.action === ActionType.SCROLL ? "bottom / top / \u50CF\u7D20" : "\u8F93\u5165\u5185\u5BB9\u6216 {{\u53D8\u91CF}}";
+      valControl.addEventListener("input", () => {
+        step.value = valControl.value;
+      });
+    }
+    const actions = document.createElement("div");
+    actions.className = "step-actions";
+    const isOpen = expandedSteps.has(step.id);
+    const advBtn = document.createElement("button");
+    advBtn.type = "button";
+    advBtn.className = `icon-btn ${isOpen ? "active" : ""}`;
+    advBtn.title = "\u9AD8\u7EA7\u9009\u9879\uFF08\u6761\u4EF6\u3001\u91CD\u8BD5\u3001\u5EF6\u65F6\uFF09";
+    advBtn.textContent = "\u2699";
+    if (hasStepAdvancedConfig(step)) {
+      const dot = document.createElement("span");
+      dot.className = "adv-dot";
+      advBtn.appendChild(dot);
+    }
+    const upBtn = document.createElement("button");
+    upBtn.type = "button";
+    upBtn.className = "icon-btn";
+    upBtn.textContent = "\u2191";
+    upBtn.title = "\u4E0A\u79FB";
+    upBtn.disabled = idx === 0;
+    upBtn.addEventListener("click", () => {
+      [draftRule.steps[idx - 1], draftRule.steps[idx]] = [draftRule.steps[idx], draftRule.steps[idx - 1]];
+      renderSteps();
+    });
+    const downBtn = document.createElement("button");
+    downBtn.type = "button";
+    downBtn.className = "icon-btn";
+    downBtn.textContent = "\u2193";
+    downBtn.title = "\u4E0B\u79FB";
+    downBtn.disabled = idx === draftRule.steps.length - 1;
+    downBtn.addEventListener("click", () => {
+      [draftRule.steps[idx + 1], draftRule.steps[idx]] = [draftRule.steps[idx], draftRule.steps[idx + 1]];
+      renderSteps();
+    });
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "icon-btn del";
+    delBtn.textContent = "\xD7";
+    delBtn.title = "\u5220\u9664\u6B65\u9AA4";
+    delBtn.addEventListener("click", () => {
+      expandedSteps.delete(step.id);
+      draftRule.steps.splice(idx, 1);
+      renderSteps();
+    });
+    actions.append(advBtn, upBtn, downBtn, delBtn);
+    main.append(num, actionSel, modeSel, selInput, valControl, actions);
+    const adv = document.createElement("div");
+    adv.className = "step-adv";
+    adv.hidden = !isOpen;
+    advBtn.addEventListener("click", () => {
+      if (expandedSteps.has(step.id)) {
+        expandedSteps.delete(step.id);
+        adv.hidden = true;
+        advBtn.classList.remove("active");
+      } else {
+        expandedSteps.add(step.id);
+        adv.hidden = false;
+        advBtn.classList.add("active");
+      }
+    });
+    const line1 = document.createElement("div");
+    line1.className = "adv-line";
+    const mkNum = (labelText, val, min, max, onInput) => {
+      const inp = document.createElement("input");
+      inp.type = "number";
+      inp.min = String(min);
+      if (max != null) inp.max = String(max);
+      inp.value = String(val);
+      inp.addEventListener("input", () => onInput(Number(inp.value) || 0));
+      const lb = document.createElement("label");
+      lb.append(document.createTextNode(labelText), inp);
+      return lb;
+    };
+    line1.append(
+      mkNum("\u5EF6\u65F6(ms)", step.delayMs, 0, null, (n) => {
+        step.delayMs = Math.max(0, n);
+      }),
+      mkNum("\u8D85\u65F6(ms)", step.waitTimeoutMs, 200, null, (n) => {
+        step.waitTimeoutMs = Math.max(200, n);
+      }),
+      mkNum("\u91CD\u590D", step.repeatCount ?? 1, 1, 50, (n) => {
+        step.repeatCount = Math.min(50, Math.max(1, n));
+      }),
+      mkNum("\u91CD\u8BD5", step.retryCount ?? 0, 0, 20, (n) => {
+        step.retryCount = Math.min(20, Math.max(0, n));
+      })
+    );
+    const errLb = document.createElement("label");
+    errLb.append(
+      document.createTextNode("\u5931\u8D25\u7B56\u7565"),
+      createSelect(errorOpts, step.onError || ErrorPolicy.STOP, (val) => {
+        step.onError = val;
+        step.optional = val === ErrorPolicy.SKIP;
+      })
+    );
+    line1.appendChild(errLb);
     if (lastPick?.selector) {
       const pasteBtn = document.createElement("button");
       pasteBtn.type = "button";
       pasteBtn.className = "btn sm";
-      pasteBtn.textContent = "\u586B\u5165\u62FE\u53D6";
+      pasteBtn.textContent = "\u586B\u5165\u4E0A\u6B21\u62FE\u53D6";
       pasteBtn.addEventListener("click", () => {
         if (step.selectorMode === SelectorMode.XPATH && lastPick.xpath) {
           step.selector = lastPick.xpath;
@@ -906,165 +1009,17 @@ function renderSteps() {
         }
         renderSteps();
       });
-      ops.appendChild(pasteBtn);
+      line1.appendChild(pasteBtn);
     }
-    const upBtn = document.createElement("button");
-    upBtn.type = "button";
-    upBtn.className = "btn sm";
-    upBtn.textContent = "\u4E0A\u79FB";
-    upBtn.disabled = idx === 0;
-    upBtn.addEventListener("click", () => {
-      [draftRule.steps[idx - 1], draftRule.steps[idx]] = [draftRule.steps[idx], draftRule.steps[idx - 1]];
-      renderSteps();
-    });
-    const downBtn = document.createElement("button");
-    downBtn.type = "button";
-    downBtn.className = "btn sm";
-    downBtn.textContent = "\u4E0B\u79FB";
-    downBtn.disabled = idx === draftRule.steps.length - 1;
-    downBtn.addEventListener("click", () => {
-      [draftRule.steps[idx + 1], draftRule.steps[idx]] = [draftRule.steps[idx], draftRule.steps[idx + 1]];
-      renderSteps();
-    });
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "btn sm danger";
-    delBtn.textContent = "\u5220\u9664";
-    delBtn.addEventListener("click", () => {
-      draftRule.steps.splice(idx, 1);
-      renderSteps();
-    });
-    ops.append(upBtn, downBtn, delBtn);
-    top.append(badge, ops);
-    const grid = document.createElement("div");
-    grid.className = "step-grid";
-    const fAction = document.createElement("label");
-    fAction.className = "field";
-    fAction.append(
-      Object.assign(document.createElement("span"), { textContent: "\u64CD\u4F5C\u7C7B\u578B" }),
-      createSelect(actionOpts, step.action, (val) => {
-        step.action = val;
-        renderSteps();
-      })
-    );
-    const selInput = document.createElement("input");
-    selInput.type = "text";
-    selInput.className = "mono";
-    selInput.value = step.selector;
-    selInput.placeholder = SELECTOR_PLACEHOLDERS[step.selectorMode] || "";
-    selInput.addEventListener("input", () => {
-      step.selector = selInput.value;
-    });
-    const fMode = document.createElement("label");
-    fMode.className = "field";
-    fMode.append(
-      Object.assign(document.createElement("span"), { textContent: "\u5B9A\u4F4D\u65B9\u5F0F" }),
-      createGroupedSelectorSelect(step.selectorMode, (val) => {
-        step.selectorMode = val;
-        selInput.placeholder = SELECTOR_PLACEHOLDERS[val] || "";
-      })
-    );
-    const fSel = document.createElement("label");
-    fSel.className = "field";
-    fSel.append(Object.assign(document.createElement("span"), { textContent: "\u76EE\u6807\u9009\u62E9\u5668 / \u8BED\u4E49\u5173\u952E\u5B57" }), selInput);
-    const fVal = document.createElement("label");
-    fVal.className = "field";
-    if (step.action === ActionType.CHECK) {
-      fVal.append(
-        Object.assign(document.createElement("span"), { textContent: "\u52FE\u9009\u72B6\u6001" }),
-        createSelect(
-          [
-            ["true", "\u52FE\u9009 (checked)"],
-            ["false", "\u53D6\u6D88\u52FE\u9009 (unchecked)"]
-          ],
-          String(step.checked),
-          (v) => {
-            step.checked = v === "true";
-          }
-        )
-      );
-    } else if (step.action === ActionType.CLICK || step.action === ActionType.WAIT) {
-      const dummy = document.createElement("input");
-      dummy.type = "text";
-      dummy.disabled = true;
-      dummy.placeholder = step.action === ActionType.CLICK ? "\u70B9\u51FB\u64CD\u4F5C\u65E0\u9700\u586B\u5199\u503C" : "\u7B49\u5F85\u76EE\u6807\u5143\u7D20\u6216\u5EF6\u65F6";
-      fVal.append(Object.assign(document.createElement("span"), { textContent: "\u503C" }), dummy);
-    } else {
-      const valInput = document.createElement("input");
-      valInput.type = "text";
-      valInput.value = step.value;
-      valInput.placeholder = step.action === ActionType.SELECT ? "\u9009\u9879 value \u6216\u6587\u672C" : step.action === ActionType.KEYPRESS ? "Enter / Tab / Escape" : step.action === ActionType.SCROLL ? "bottom / top / \u50CF\u7D20\u503C" : "\u652F\u6301 {{\u53D8\u91CF}} \u4E0E {{$date}} {{$rand:6}}";
-      valInput.addEventListener("input", () => {
-        step.value = valInput.value;
-      });
-      fVal.append(Object.assign(document.createElement("span"), { textContent: "\u8F93\u5165\u503C / \u9009\u9879" }), valInput);
-    }
-    grid.append(fAction, fMode, fSel, fVal);
-    const extra = document.createElement("div");
-    extra.className = "step-extra";
-    const delayInput = document.createElement("input");
-    delayInput.type = "number";
-    delayInput.min = "0";
-    delayInput.value = String(step.delayMs);
-    delayInput.addEventListener("input", () => {
-      step.delayMs = Math.max(0, Number(delayInput.value) || 0);
-    });
-    const delayLabel = document.createElement("label");
-    delayLabel.append(document.createTextNode("\u5EF6\u65F6(ms)"), delayInput);
-    const timeoutInput = document.createElement("input");
-    timeoutInput.type = "number";
-    timeoutInput.min = "200";
-    timeoutInput.step = "200";
-    timeoutInput.value = String(step.waitTimeoutMs);
-    timeoutInput.addEventListener("input", () => {
-      step.waitTimeoutMs = Math.max(200, Number(timeoutInput.value) || 200);
-    });
-    const timeoutLabel = document.createElement("label");
-    timeoutLabel.append(document.createTextNode("\u8D85\u65F6(ms)"), timeoutInput);
-    const repeatInput = document.createElement("input");
-    repeatInput.type = "number";
-    repeatInput.min = "1";
-    repeatInput.max = "50";
-    repeatInput.value = String(step.repeatCount ?? 1);
-    repeatInput.addEventListener("input", () => {
-      step.repeatCount = Math.min(50, Math.max(1, Number(repeatInput.value) || 1));
-    });
-    const repeatLabel = document.createElement("label");
-    repeatLabel.append(document.createTextNode("\u91CD\u590D"), repeatInput);
-    const retryInput = document.createElement("input");
-    retryInput.type = "number";
-    retryInput.min = "0";
-    retryInput.max = "20";
-    retryInput.value = String(step.retryCount ?? 0);
-    retryInput.addEventListener("input", () => {
-      step.retryCount = Math.min(20, Math.max(0, Number(retryInput.value) || 0));
-    });
-    const retryLabel = document.createElement("label");
-    retryLabel.append(document.createTextNode("\u91CD\u8BD5"), retryInput);
-    const errSelect = createSelect(errorOpts, step.onError || ErrorPolicy.STOP, (val) => {
-      step.onError = val;
-      step.optional = val === ErrorPolicy.SKIP;
-    });
-    const errLabel = document.createElement("label");
-    errLabel.append(document.createTextNode("\u5931\u8D25\u7B56\u7565"), errSelect);
-    extra.append(delayLabel, timeoutLabel, repeatLabel, retryLabel, errLabel);
-    const details = document.createElement("details");
-    details.className = "cond-box";
-    if (step.when?.type && step.when.type !== ConditionType.NONE) {
-      details.open = true;
-    }
-    const summary = document.createElement("summary");
-    summary.textContent = step.when?.type && step.when.type !== ConditionType.NONE ? `\u524D\u7F6E\u6761\u4EF6\uFF1A\u5DF2\u542F\u7528 (${step.when.type})` : "\u524D\u7F6E\u6761\u4EF6\uFF08\u53EF\u9009\uFF1A\u6309\u8868\u5355\u503C\u6216\u5143\u7D20\u72B6\u6001\u51B3\u5B9A\u662F\u5426\u6267\u884C\u6B64\u6B65\uFF09";
-    const condGrid = document.createElement("div");
-    condGrid.className = "cond-grid";
+    const condLine = document.createElement("div");
+    condLine.className = "cond-line";
     const cType = createSelect(condOpts, step.when?.type || ConditionType.NONE, (val) => {
       step.when = { ...step.when || {}, type: val };
-      summary.textContent = val !== ConditionType.NONE ? `\u524D\u7F6E\u6761\u4EF6\uFF1A\u5DF2\u542F\u7528 (${val})` : "\u524D\u7F6E\u6761\u4EF6\uFF08\u53EF\u9009\uFF09";
     });
     const cSel = document.createElement("input");
     cSel.type = "text";
     cSel.className = "mono";
-    cSel.placeholder = "\u6761\u4EF6\u5143\u7D20 CSS \u6216 XPath\uFF0C\u5982 #env-select";
+    cSel.placeholder = "\u524D\u7F6E\u6761\u4EF6\u5143\u7D20 CSS / XPath";
     cSel.value = step.when?.selector || "";
     cSel.addEventListener("input", () => {
       step.when = { ...step.when || {}, selector: cSel.value };
@@ -1076,59 +1031,28 @@ function renderSteps() {
     cVal.addEventListener("input", () => {
       step.when = { ...step.when || {}, value: cVal.value };
     });
-    condGrid.append(cType, cSel, cVal);
-    details.append(summary, condGrid);
-    card.append(top, grid, extra, details);
-    elStepsList.appendChild(card);
+    condLine.append(cType, cSel, cVal);
+    adv.append(line1, condLine);
+    wrap.append(main, adv);
+    elStepsList.appendChild(wrap);
   });
-}
-async function renderInspectorLogs(ruleId) {
-  elInspectorLogs.textContent = "";
-  const all = await Store.getLogs();
-  const mine = ruleId ? all.filter((l) => l.ruleId === ruleId).slice(0, 6) : [];
-  if (mine.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "muted-text";
-    empty.textContent = "\u5F53\u524D\u89C4\u5219\u6682\u65E0\u6267\u884C\u8BB0\u5F55";
-    elInspectorLogs.appendChild(empty);
-    return;
-  }
-  for (const log of mine) {
-    const item = document.createElement("div");
-    item.className = "mini-log-item";
-    const head = document.createElement("div");
-    head.className = "mini-log-head";
-    const pill = document.createElement("span");
-    pill.className = `pill ${log.status === RunStatus.SUCCESS ? "ok" : log.status === RunStatus.FAILED ? "err" : ""}`;
-    pill.textContent = log.status;
-    const t = document.createElement("span");
-    t.className = "muted-text";
-    t.textContent = new Date(log.time).toLocaleTimeString("zh-CN", { hour12: false });
-    head.append(pill, t);
-    const sum = document.createElement("div");
-    sum.className = "mini-log-summary";
-    sum.textContent = log.summary || "-";
-    item.append(head, sum);
-    elInspectorLogs.appendChild(item);
-  }
 }
 function bindEditor(rule) {
   draftRule = structuredClone(rule);
+  expandedSteps.clear();
   elEditorEmpty.hidden = true;
   elForm.hidden = false;
   elErrors.hidden = true;
-  document.getElementById("editor-title").textContent = draftRule.name;
-  document.getElementById("editor-meta").textContent = `ID: ${draftRule.id}`;
-  document.getElementById("f-enabled").checked = draftRule.enabled;
   document.getElementById("f-name").value = draftRule.name;
+  document.getElementById("f-enabled").checked = draftRule.enabled;
   document.getElementById("f-group").value = draftRule.group;
   document.getElementById("f-trigger").value = draftRule.triggerMode;
   document.getElementById("f-cooldown").value = String(draftRule.cooldownMs);
   document.getElementById("f-notes").value = draftRule.notes;
+  elVarsDrawer.open = draftRule.variables.length > 0;
   renderUrlMatches();
   renderVariables();
   renderSteps();
-  renderInspectorLogs(draftRule.id);
 }
 function selectRule(id) {
   selectedId = id;
@@ -1140,12 +1064,11 @@ function selectRule(id) {
     elEditorEmpty.hidden = false;
     elForm.hidden = true;
     draftRule = null;
-    renderInspectorLogs(null);
   }
 }
 async function persistRules() {
   rules = await Store.saveRules(rules);
-  updateStatsAndGroups();
+  updateGroupSelects();
   renderSidebar();
 }
 async function renderLogs() {
@@ -1206,25 +1129,19 @@ document.getElementById("set-global-enabled").addEventListener("change", async (
 document.getElementById("set-show-toast").addEventListener("change", async (e) => {
   await Store.saveSettings({ showToast: e.target.checked });
 });
-document.getElementById("token-chips").addEventListener("click", async (e) => {
-  const chip = e.target.closest(".chip");
-  if (!chip) return;
-  try {
-    await navigator.clipboard.writeText(chip.dataset.token);
-    notify(`\u5DF2\u590D\u5236 ${chip.dataset.token}`);
-  } catch {
-    notify(`\u8868\u8FBE\u5F0F\uFF1A${chip.dataset.token}`);
-  }
-});
 elSearch.addEventListener("input", renderSidebar);
 elFilterGroup.addEventListener("change", renderSidebar);
 elTesterInput.addEventListener("input", runUrlTester);
+document.getElementById("btn-toggle-tester").addEventListener("click", () => {
+  elTesterDrawer.hidden = !elTesterDrawer.hidden;
+  if (!elTesterDrawer.hidden) elTesterInput.focus();
+});
 document.getElementById("btn-add-rule").addEventListener("click", async () => {
   const newRule = normalizeRule({
     id: makeId("rule"),
     name: "\u65B0\u5EFA\u81EA\u52A8\u5316\u89C4\u5219",
     group: elFilterGroup.value || "\u9ED8\u8BA4\u5206\u7EC4",
-    urlMatches: [{ type: MatchType.IP, pattern: "192.168.3.*:8080", note: "\u5185\u7F51\u5B9E\u4F8B" }],
+    urlMatches: [{ type: MatchType.IP, pattern: "192.168.3.*:8080" }],
     steps: [normalizeStep({ action: ActionType.INPUT, selectorMode: SelectorMode.PLACEHOLDER, selector: "\u8D26\u53F7", value: "" })]
   });
   rules.unshift(newRule);
@@ -1247,14 +1164,14 @@ document.getElementById("btn-add-template").addEventListener("click", () => {
     const useBtn = document.createElement("button");
     useBtn.type = "button";
     useBtn.className = "btn primary sm";
-    useBtn.textContent = "\u5BFC\u5165\u9884\u8BBE";
+    useBtn.textContent = "\u4F7F\u7528";
     useBtn.addEventListener("click", async () => {
       const created = cloneRuleForInstance(tpl, { name: tpl.name });
       rules.unshift(created);
       await persistRules();
       selectRule(created.id);
       elTemplateDialog.close();
-      notify(`\u5DF2\u521B\u5EFA\u9884\u8BBE\u300C${created.name}\u300D`);
+      notify(`\u5DF2\u521B\u5EFA\u300C${created.name}\u300D`);
     });
     item.append(info, useBtn);
     list.appendChild(item);
@@ -1266,7 +1183,7 @@ document.getElementById("btn-close-template").addEventListener("click", () => {
 });
 document.getElementById("btn-add-url").addEventListener("click", () => {
   if (!draftRule) return;
-  draftRule.urlMatches.push(normalizeUrlMatch({ type: MatchType.IP, pattern: "", note: "" }));
+  draftRule.urlMatches.push(normalizeUrlMatch({ type: MatchType.IP, pattern: "" }));
   renderUrlMatches();
 });
 document.getElementById("btn-add-var").addEventListener("click", () => {
@@ -1306,7 +1223,7 @@ elForm.addEventListener("submit", async (e) => {
   else rules.unshift(updated);
   await persistRules();
   selectRule(updated.id);
-  notify("\u89C4\u5219\u5DF2\u4FDD\u5B58");
+  notify("\u5DF2\u4FDD\u5B58");
 });
 document.getElementById("btn-clone-rule").addEventListener("click", async () => {
   if (!draftRule) return;
@@ -1314,11 +1231,11 @@ document.getElementById("btn-clone-rule").addEventListener("click", async () => 
   rules.unshift(copy);
   await persistRules();
   selectRule(copy.id);
-  notify("\u5DF2\u590D\u5236\u81EA\u52A8\u5316\uFF0C\u4FEE\u6539\u76EE\u6807\u7F51\u5740\u6216\u53D8\u91CF\u540E\u4FDD\u5B58\u5373\u53EF");
+  notify("\u5DF2\u590D\u5236\u89C4\u5219");
 });
 document.getElementById("btn-delete-rule").addEventListener("click", () => {
   if (!draftRule) return;
-  document.getElementById("delete-dialog-msg").textContent = `\u5220\u9664\u300C${draftRule.name}\u300D\u540E\u65E0\u6CD5\u64A4\u9500\uFF0C\u786E\u5B9A\u7EE7\u7EED\u5417\uFF1F`;
+  document.getElementById("delete-dialog-msg").textContent = `\u786E\u5B9A\u5220\u9664\u300C${draftRule.name}\u300D\u5417\uFF1F`;
   elDeleteDialog.showModal();
 });
 document.getElementById("btn-cancel-delete").addEventListener("click", () => {
@@ -1331,7 +1248,7 @@ document.getElementById("btn-confirm-delete").addEventListener("click", async ()
   await persistRules();
   elDeleteDialog.close();
   selectRule(rules[0]?.id || null);
-  notify("\u89C4\u5219\u5DF2\u5220\u9664");
+  notify("\u5DF2\u5220\u9664");
 });
 function buildExportJson() {
   const grp = elExportGroup.value;
@@ -1348,11 +1265,11 @@ document.getElementById("btn-export-download").addEventListener("click", () => {
   a.download = `autoflow-rules-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
-  notify("\u5DF2\u5BFC\u51FA JSON \u6587\u4EF6");
+  notify("\u5DF2\u5BFC\u51FA JSON");
 });
 document.getElementById("btn-export-copy").addEventListener("click", async () => {
   await navigator.clipboard.writeText(buildExportJson());
-  notify("\u5DF2\u590D\u5236\u89C4\u5219 JSON \u5230\u526A\u8D34\u677F");
+  notify("\u5DF2\u590D\u5236\u5230\u526A\u8D34\u677F");
 });
 document.getElementById("import-file").addEventListener("change", async (e) => {
   const file = e.target.files?.[0];
@@ -1383,8 +1300,7 @@ document.getElementById("btn-refresh-logs").addEventListener("click", renderLogs
 document.getElementById("btn-clear-logs").addEventListener("click", async () => {
   await Store.clearLogs();
   await renderLogs();
-  await renderInspectorLogs(selectedId);
-  notify("\u5DF2\u6E05\u7A7A\u6267\u884C\u65E5\u5FD7");
+  notify("\u5DF2\u6E05\u7A7A\u65E5\u5FD7");
 });
 async function init() {
   const settings = await Store.getSettings();
@@ -1397,14 +1313,14 @@ async function init() {
     hint.hidden = false;
   }
   rules = await Store.getRules();
-  updateStatsAndGroups();
+  updateGroupSelects();
   renderSidebar();
   const params = new URLSearchParams(location.search);
   const editId = params.get("edit");
   if (editId && rules.some((r) => r.id === editId)) {
     selectRule(editId);
     history.replaceState(null, "", location.pathname);
-    notify("\u5DF2\u52A0\u8F7D\u521A\u5F55\u5236\u7684\u89C4\u5219\uFF0C\u53EF\u7EE7\u7EED\u8C03\u6574\u540E\u4FDD\u5B58");
+    notify("\u5DF2\u52A0\u8F7D\u5F55\u5236\u7684\u89C4\u5219");
     return;
   }
   const newUrl = params.get("newUrl");
@@ -1420,7 +1336,7 @@ async function init() {
       id: makeId("rule"),
       name: `\u89C4\u5219 \xB7 ${host}`,
       group: "\u5F53\u524D\u7AD9\u70B9",
-      urlMatches: [{ type: MatchType.PREFIX, pattern: newUrl.split("?")[0], note: "\u5F53\u524D\u9875\u9762" }],
+      urlMatches: [{ type: MatchType.PREFIX, pattern: newUrl.split("?")[0] }],
       steps: [normalizeStep({ action: ActionType.INPUT, selectorMode: SelectorMode.PLACEHOLDER, selector: "", value: "" })]
     });
     rules.unshift(created);
