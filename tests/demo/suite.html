@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AutoFlow 全选择器与多场景实测台</title>
+  <style>
+    :root { --bg:#EAEDF2; --card:#FFF; --ink:#111520; --muted:#646E82; --border:#DCE1EA; --accent:#2D5BFF; --ok:#059669; --ok-bg:#ECFDF5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 13px/1.45 "Segoe UI", system-ui, sans-serif; padding: 18px 22px; }
+    .head { max-width: 1380px; margin: 0 auto 14px; display: flex; align-items: center; justify-content: space-between; }
+    .head h1 { margin: 0; font-size: 17px; }
+    .score { font-weight: 700; font-size: 13px; padding: 5px 12px; border-radius: 6px; background: #13161E; color: #FFF; }
+    .grid { max-width: 1380px; margin: 0 auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 14px 16px; }
+    .card.passed { border-color: #6EE7B7; box-shadow: 0 0 0 1px #A7F3D0; }
+    .card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .card h2 { margin: 0; font-size: 14px; }
+    .badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px; background: #F1F5F9; color: var(--muted); }
+    .badge.ok { background: var(--ok-bg); color: var(--ok); }
+    .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+    input[type="text"], input[type="password"], select, textarea {
+      width: 100%; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; font: inherit;
+    }
+    button { padding: 6px 12px; border-radius: 6px; border: 0; background: var(--accent); color: #FFF; font-weight: 600; cursor: pointer; font-size: 12px; }
+    button.sec { background: #64748B; }
+    .ant-form-item, .el-form-item { display: grid; grid-template-columns: 96px 1fr; gap: 8px; align-items: center; margin-bottom: 8px; }
+    table.form-tbl { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+    table.form-tbl th { width: 96px; text-align: left; font-weight: 600; padding-right: 8px; }
+    .status { margin-top: 8px; padding: 7px 10px; border-radius: 6px; background: #F8FAFC; font-size: 12px; color: var(--muted); }
+    .status.ok { background: var(--ok-bg); color: var(--ok); font-weight: 600; }
+    iframe { width: 100%; height: 84px; border: 1px dashed var(--border); border-radius: 6px; margin-top: 8px; }
+    dialog { border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; max-width: 360px; }
+    .decoy-box { border: 1px solid #FECACA; background: #FEF2F2; padding: 8px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <h1>AutoFlow 全选择器 & 多场景实测台</h1>
+    <div class="score" id="overall-score">等待自动执行...</div>
+  </div>
+
+  <div class="grid">
+    <!-- SCENARIO A: Placeholder (contains & exact) + Button Text Exact (with decoy) + Same-Origin iframe -->
+    <section class="card" id="card-a">
+      <div class="card-top">
+        <h2>场景 A · Placeholder（包含/等于）+ 按钮文本等于 + 同源 iframe</h2>
+        <span class="badge" id="badge-a">待验证</span>
+      </div>
+      <form id="login-form">
+        <div class="row">
+          <input type="text" placeholder="请输入登录账号">
+          <input type="password" placeholder="请输入密码">
+        </div>
+        <div class="row">
+          <!-- Decoy button BEFORE exact match button -->
+          <button type="button" class="sec" id="btn-decoy-login">登录并记住</button>
+          <button type="submit" id="btn-exact-login">登录</button>
+        </div>
+      </form>
+      <div class="status" id="res-a">等待执行...</div>
+      <iframe id="inner-frame" srcdoc='
+        <!doctype html><html><body style="margin:6px;font:12px sans-serif;display:flex;gap:6px;align-items:center;">
+          <input id="iframe-code" placeholder="内嵌iframe校验码" style="padding:5px;border:1px solid #cbd5e1;border-radius:4px;">
+          <button id="iframe-btn" type="button" style="padding:5px 10px;background:#2D5BFF;color:#fff;border:0;border-radius:4px;">Iframe确认</button>
+          <span id="iframe-msg" style="color:#059669;font-weight:600;"></span>
+          <script>
+            document.getElementById("iframe-btn").onclick = () => {
+              const v = document.getElementById("iframe-code").value;
+              document.getElementById("iframe-msg").textContent = "IFRAME_OK:" + v;
+              parent.postMessage({ type: "iframe_done", value: v }, "*");
+            };
+          </script>
+        </body></html>
+      '></iframe>
+    </section>
+
+    <!-- SCENARIO B: AntD / ElementUI / Table Label-After + Condition + Dynamic Tokens -->
+    <section class="card" id="card-b">
+      <div class="card-top">
+        <h2>场景 B · Label 后输入框（AntD / ElementUI / 表格）+ 条件勾选 + 动态值</h2>
+        <span class="badge" id="badge-b">待验证</span>
+      </div>
+      <div class="ant-form-item">
+        <div class="ant-form-item-label"><label>申请人：</label></div>
+        <div class="ant-form-item-control"><input type="text" id="antd-applicant"></div>
+      </div>
+      <div class="el-form-item">
+        <span class="el-form-item__label">发布环境 *</span>
+        <div class="el-form-item__content">
+          <select id="el-env">
+            <option value="dev">dev</option>
+            <option value="staging">staging</option>
+            <option value="prod">prod</option>
+          </select>
+        </div>
+      </div>
+      <table class="form-tbl">
+        <tr>
+          <th>变更说明</th>
+          <td><input type="text" id="tbl-reason"></td>
+        </tr>
+      </table>
+      <label style="display:inline-flex;align-items:center;gap:6px;margin-bottom:8px;">
+        <input type="checkbox" id="cond-backup"> 仅当环境=staging 时条件勾选备份
+      </label>
+      <div class="status" id="res-b">等待执行...</div>
+    </section>
+
+    <!-- SCENARIO C: Parent-Text-Button (inner span + Container >> Button) + XPath + Async Wait + Skip-on-error -->
+    <section class="card" id="card-c">
+      <div class="card-top">
+        <h2>场景 C · 父层级按钮（内嵌 span + 容器 &gt;&gt; 按钮）+ XPath + 异步等待</h2>
+        <span class="badge" id="badge-c">待验证</span>
+      </div>
+      <div class="decoy-box">
+        <span>危险删除区</span>
+        <button type="button" class="sec" id="btn-decoy-confirm">确认继续</button>
+      </div>
+      <div class="row" data-zone="xpath-zone">
+        <button type="button" class="ant-btn" id="btn-span-submit"><span>提交审核</span></button>
+        <button type="button" id="btn-xpath-trigger">XPath触发</button>
+        <span id="async-slot"></span>
+      </div>
+      <div class="status" id="res-c">等待执行...</div>
+    </section>
+
+    <!-- SCENARIO D: Keypress Enter + Repeat Click (x3) + CSS + Scroll -->
+    <section class="card" id="card-d">
+      <div class="card-top">
+        <h2>场景 D · 按键提交（Enter）+ 重复点击（×3）+ CSS + 失败跳过</h2>
+        <span class="badge" id="badge-d">待验证</span>
+      </div>
+      <form id="search-form" class="row">
+        <input type="text" id="enter-input" placeholder="输入后按 Enter 提交">
+      </form>
+      <div class="row">
+        <button type="button" id="btn-repeat-counter">连点计数 (<span id="rep-num">0</span>)</button>
+        <button type="button" id="btn-css-only">CSS定位验证</button>
+      </div>
+      <div class="status" id="res-d">等待执行...</div>
+    </section>
+  </div>
+
+  <dialog id="confirm-dialog">
+    <h3>二次确认</h3>
+    <p>确认执行工单审批吗？</p>
+    <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <button type="button" class="sec" id="dlg-cancel">取消</button>
+      <button type="button" id="dlg-ok">确认继续</button>
+    </div>
+  </dialog>
+
+  <script>
+    const state = { a: false, aIframe: false, b: false, cSpan: false, cModal: false, cXpath: false, cAsync: false, dEnter: false, dRepeat: 0, dCss: false };
+
+    function updateScore() {
+      const aOk = state.a && state.aIframe;
+      const bOk = state.b;
+      const cOk = state.cSpan && state.cModal && state.cXpath && state.cAsync;
+      const dOk = state.dEnter && state.dRepeat === 3 && state.dCss;
+
+      const setCard = (id, ok, msg) => {
+        document.getElementById('card-' + id).classList.toggle('passed', ok);
+        const b = document.getElementById('badge-' + id);
+        b.className = 'badge ' + (ok ? 'ok' : '');
+        b.textContent = ok ? '全部通过' : '进行中';
+        if (msg) {
+          const r = document.getElementById('res-' + id);
+          r.textContent = msg;
+          r.className = 'status ' + (ok ? 'ok' : '');
+        }
+      };
+
+      setCard('a', aOk, `登录=${state.a ? '精确命中' : '未命中'} | iframe=${state.aIframe ? '已填写并确认' : '未完成'}`);
+      setCard('b', bOk, `申请人=${document.getElementById('antd-applicant').value} | 环境=${document.getElementById('el-env').value} | 备份=${document.getElementById('cond-backup').checked} | 说明=${document.getElementById('tbl-reason').value}`);
+      setCard('c', cOk, `内嵌span=${state.cSpan} | 容器>>按钮=${state.cModal} | XPath=${state.cXpath} | 异步按钮=${state.cAsync}`);
+      setCard('d', dOk, `Enter提交=${state.dEnter} | 连点=${state.dRepeat}/3 | CSS=${state.dCss}`);
+
+      const passed = [aOk, bOk, cOk, dOk].filter(Boolean).length;
+      document.getElementById('overall-score').textContent = `实测进度：${passed} / 4 大场景通过`;
+    }
+
+    // Scenario A
+    document.getElementById('btn-decoy-login').addEventListener('click', () => {
+      document.getElementById('res-a').textContent = '错误：误点了干扰按钮「登录并记住」';
+    });
+    document.getElementById('login-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const u = document.querySelector('input[placeholder="请输入登录账号"]').value;
+      const p = document.querySelector('input[placeholder="请输入密码"]').value;
+      if (u === 'admin' && p === 'demo-pass-123') state.a = true;
+      updateScore();
+    });
+    window.addEventListener('message', (e) => {
+      if (e.data?.type === 'iframe_done' && e.data.value === 'IFRAME-9527') {
+        state.aIframe = true;
+        updateScore();
+      }
+    });
+
+    // Scenario B observer
+    ['antd-applicant', 'el-env', 'tbl-reason', 'cond-backup'].forEach((id) => {
+      document.getElementById(id).addEventListener('change', () => {
+        const a = document.getElementById('antd-applicant').value;
+        const env = document.getElementById('el-env').value;
+        const r = document.getElementById('tbl-reason').value;
+        const bk = document.getElementById('cond-backup').checked;
+        state.b = a === '张工' && env === 'staging' && bk === true && r.includes('TK-888') && /\d{4}-\d{2}-\d{2}/.test(r);
+        updateScore();
+      });
+    });
+
+    // Scenario C
+    document.getElementById('btn-decoy-confirm').addEventListener('click', () => {
+      document.getElementById('res-c').textContent = '错误：误点了危险删除区的确认继续';
+    });
+    document.getElementById('btn-span-submit').addEventListener('click', () => {
+      state.cSpan = true;
+      document.getElementById('confirm-dialog').showModal();
+      updateScore();
+    });
+    document.getElementById('dlg-ok').addEventListener('click', () => {
+      document.getElementById('confirm-dialog').close();
+      state.cModal = true;
+      updateScore();
+    });
+    document.getElementById('btn-xpath-trigger').addEventListener('click', () => {
+      state.cXpath = true;
+      setTimeout(() => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'async-late-btn';
+        btn.textContent = '异步完成';
+        btn.onclick = () => { state.cAsync = true; updateScore(); };
+        document.getElementById('async-slot').appendChild(btn);
+      }, 450);
+      updateScore();
+    });
+
+    // Scenario D
+    document.getElementById('search-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (document.getElementById('enter-input').value === 'auto-enter-ok') state.dEnter = true;
+      updateScore();
+    });
+    document.getElementById('btn-repeat-counter').addEventListener('click', () => {
+      state.dRepeat++;
+      document.getElementById('rep-num').textContent = String(state.dRepeat);
+      updateScore();
+    });
+    document.getElementById('btn-css-only').addEventListener('click', () => {
+      state.dCss = true;
+      updateScore();
+    });
+  </script>
+</body>
+</html>

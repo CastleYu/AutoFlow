@@ -15,7 +15,7 @@ export function sleep(ms) {
 }
 
 export function isVisible(el) {
-  if (!el || !(el instanceof Element)) return false;
+  if (!el || el.nodeType !== 1) return false;
   const view = el.ownerDocument?.defaultView || window;
   const style = view.getComputedStyle(el);
   if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
@@ -190,13 +190,13 @@ function queryInDoc(doc, raw, mode, exactOnly = false) {
       try {
         const snap = doc.evaluate(raw, doc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
         let fallback = null;
-        for (let i = 0; i < snap.snapshotLength; i++) {
-          const node = snap.snapshotItem(i);
-          if (node instanceof Element) {
-            if (isVisible(node)) return node;
-            if (!fallback) fallback = node;
-          }
+      for (let i = 0; i < snap.snapshotLength; i++) {
+        const node = snap.snapshotItem(i);
+        if (node && node.nodeType === 1) {
+          if (isVisible(node)) return node;
+          if (!fallback) fallback = node;
         }
+      }
         return fallback;
       } catch {
         return null;

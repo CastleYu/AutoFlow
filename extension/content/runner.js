@@ -396,7 +396,7 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
   function isVisible(el) {
-    if (!el || !(el instanceof Element)) return false;
+    if (!el || el.nodeType !== 1) return false;
     const view = el.ownerDocument?.defaultView || window;
     const style = view.getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
@@ -531,7 +531,7 @@
           let fallback = null;
           for (let i = 0; i < snap.snapshotLength; i++) {
             const node = snap.snapshotItem(i);
-            if (node instanceof Element) {
+            if (node && node.nodeType === 1) {
               if (isVisible(node)) return node;
               if (!fallback) fallback = node;
             }
