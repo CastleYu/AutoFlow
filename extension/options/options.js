@@ -80,6 +80,50 @@ var Limits = class {
 function escapeRegex(str) {
   return str.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
 }
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+function randomAlphaNum(len = 6) {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const size = Math.min(32, Math.max(1, Number(len) || 6));
+  let out = "";
+  for (let i = 0; i < size; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+function resolveDynamicToken(token, ctx = {}) {
+  const now = ctx.now instanceof Date ? ctx.now : /* @__PURE__ */ new Date();
+  if (token === "$date") {
+    return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+  }
+  if (token === "$time") {
+    return `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+  }
+  if (token === "$timestamp") {
+    return String(now.getTime());
+  }
+  if (token === "$rand" || token.startsWith("$rand:")) {
+    const len = token.includes(":") ? Number(token.split(":")[1]) : 6;
+    return randomAlphaNum(len);
+  }
+  if (token === "$host" && ctx.url) {
+    try {
+      return new URL(ctx.url).host;
+    } catch {
+      return "";
+    }
+  }
+  if (token.startsWith("$query:") && ctx.url) {
+    const param = token.slice("$query:".length);
+    try {
+      return new URL(ctx.url).searchParams.get(param) ?? "";
+    } catch {
+      return "";
+    }
+  }
+  return null;
+}
 function ipv4ToInt(ip) {
   const parts = ip.split(".");
   if (parts.length !== 4) return null;
@@ -185,6 +229,20 @@ function getRuleUrlMatches(rule) {
     return [rule.urlMatch];
   }
   return [];
+}
+function interpolate(template, variables = [], ctx = {}) {
+  if (typeof template !== "string" || !template.includes("{{")) return template ?? "";
+  const map = /* @__PURE__ */ new Map();
+  for (const item of variables) {
+    if (item && item.key) map.set(item.key, item.value ?? "");
+  }
+  return template.replace(/\{\{\s*([a-zA-Z0-9_.:$-]+)\s*\}\}/g, (raw, key) => {
+    if (key.startsWith("$")) {
+      const dyn = resolveDynamicToken(key, ctx);
+      if (dyn !== null) return dyn;
+    }
+    return map.has(key) ? String(map.get(key)) : raw;
+  });
 }
 
 // src/shared/schema.js
@@ -751,6 +809,102 @@ function initTooltipEngine() {
   document.addEventListener("pointerdown", hide, true);
   window.addEventListener("scroll", hide, true);
 }
+var TOKEN_RE = /\{\{\s*([a-zA-Z0-9_.:$-]+)\s*\}\}/g;
+var BUILTIN_DYNAMIC_RE = /^(\$date|\$time|\$timestamp|\$host|\$rand(:\d+)?|\$query:[a-zA-Z0-9_.-]+)$/;
+function createTokenInput({
+  value = "",
+  placeholder = "",
+  className = "",
+  getVariables = () => [],
+  allowRuleVars = true,
+  onInput
+}) {
+  const wrap = document.createElement("div");
+  wrap.className = `token-field ${className}`.trim();
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "token-native-input";
+  input.value = value;
+  input.placeholder = placeholder;
+  const overlay = document.createElement("div");
+  overlay.className = "token-overlay";
+  const renderOverlay = () => {
+    const text = input.value || "";
+    const vars = getVariables() || [];
+    const varMap = /* @__PURE__ */ new Map();
+    for (const v of vars) {
+      if (v && v.key) varMap.set(v.key, v);
+    }
+    let hasActiveToken = false;
+    const frag = document.createDocumentFragment();
+    let lastIdx = 0;
+    TOKEN_RE.lastIndex = 0;
+    let match;
+    while ((match = TOKEN_RE.exec(text)) !== null) {
+      const [raw, key] = match;
+      const isDynamic = BUILTIN_DYNAMIC_RE.test(key);
+      const ruleVar = allowRuleVars ? varMap.get(key) : null;
+      if (!isDynamic && !ruleVar) {
+        continue;
+      }
+      hasActiveToken = true;
+      if (match.index > lastIdx) {
+        frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+      }
+      const pill = document.createElement("span");
+      if (isDynamic) {
+        pill.className = "var-pill dynamic";
+        const preview = interpolate(raw, [], { url: location.href });
+        pill.dataset.tip = `\u52A8\u6001\u53D8\u91CF ${key} \u2192 \u5F53\u524D\u503C\uFF1A${preview || "(\u968F\u7F51\u5740\u53D8\u5316)"}\uFF08\u70B9\u51FB\u53EF\u7F16\u8F91\uFF09`;
+        pill.append(icon("sparkles", 11, 2.1), document.createTextNode(key));
+      } else {
+        pill.className = `var-pill ${ruleVar.secret ? "secret" : "rule"}`;
+        const preview = ruleVar.secret ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\uFF08\u654F\u611F\u53D8\u91CF\uFF09" : interpolate(ruleVar.value || "", vars, { url: location.href }) || "(\u7A7A\u503C)";
+        pill.dataset.tip = `\u53D8\u91CF ${key} = ${preview}\uFF08\u70B9\u51FB\u53EF\u7F16\u8F91\uFF09`;
+        if (ruleVar.secret) pill.appendChild(icon("lock", 10, 2.2));
+        pill.appendChild(document.createTextNode(key));
+      }
+      frag.appendChild(pill);
+      lastIdx = match.index + raw.length;
+    }
+    if (!hasActiveToken) {
+      wrap.classList.remove("has-tokens");
+      overlay.textContent = "";
+      return;
+    }
+    if (lastIdx < text.length) {
+      frag.appendChild(document.createTextNode(text.slice(lastIdx)));
+    }
+    overlay.textContent = "";
+    overlay.appendChild(frag);
+    wrap.classList.add("has-tokens");
+  };
+  overlay.addEventListener("click", () => {
+    wrap.classList.add("editing");
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
+  input.addEventListener("focus", () => {
+    wrap.classList.add("editing");
+  });
+  input.addEventListener("blur", () => {
+    wrap.classList.remove("editing");
+    renderOverlay();
+  });
+  input.addEventListener("input", () => {
+    onInput?.(input.value);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      input.blur();
+    }
+  });
+  wrap.append(input, overlay);
+  wrap.input = input;
+  wrap.refreshTokens = renderOverlay;
+  renderOverlay();
+  return wrap;
+}
 
 // src/options/options.js
 var rules = [];
@@ -1064,6 +1218,11 @@ function renderUrlMatches() {
   });
   runUrlTester();
 }
+function refreshAllTokenFields() {
+  document.querySelectorAll(".token-field").forEach((el) => {
+    if (typeof el.refreshTokens === "function") el.refreshTokens();
+  });
+}
 function renderVariables() {
   elVarsList.textContent = "";
   if (!draftRule) return;
@@ -1087,14 +1246,32 @@ function renderVariables() {
     keyInput.dataset.tip = "\u5728\u52A8\u4F5C\u503C\u91CC\u7528 {{\u53D8\u91CF\u540D}} \u5F15\u7528\u6B64\u53D8\u91CF";
     keyInput.addEventListener("input", () => {
       draftRule.variables[idx].key = keyInput.value.trim();
+      refreshAllTokenFields();
     });
-    const valInput = document.createElement("input");
-    valInput.type = v.secret ? "password" : "text";
-    valInput.placeholder = "\u503C\uFF08\u652F\u6301 {{$date}} {{$rand:6}}\uFF09";
-    valInput.value = v.value;
-    valInput.addEventListener("input", () => {
-      draftRule.variables[idx].value = valInput.value;
-    });
+    let valControl;
+    let rawValInput;
+    if (v.secret) {
+      rawValInput = document.createElement("input");
+      rawValInput.type = "password";
+      rawValInput.placeholder = "\u503C\uFF08\u652F\u6301 {{$date}} {{$rand:6}}\uFF09";
+      rawValInput.value = v.value;
+      rawValInput.addEventListener("input", () => {
+        draftRule.variables[idx].value = rawValInput.value;
+        refreshAllTokenFields();
+      });
+      valControl = rawValInput;
+    } else {
+      valControl = createTokenInput({
+        value: v.value,
+        placeholder: "\u503C\uFF08\u652F\u6301 {{$date}} {{$rand:6}}\uFF09",
+        allowRuleVars: false,
+        onInput: (val) => {
+          draftRule.variables[idx].value = val;
+          refreshAllTokenFields();
+        }
+      });
+      rawValInput = valControl.input;
+    }
     const secBtn = document.createElement("button");
     secBtn.type = "button";
     secBtn.className = `icon-btn ${v.secret ? "active" : ""}`;
@@ -1103,6 +1280,7 @@ function renderVariables() {
     secBtn.addEventListener("click", () => {
       draftRule.variables[idx].secret = !draftRule.variables[idx].secret;
       renderVariables();
+      refreshAllTokenFields();
     });
     let revealed = !v.secret;
     const eyeBtn = document.createElement("button");
@@ -1112,7 +1290,7 @@ function renderVariables() {
     eyeBtn.appendChild(icon(revealed ? "eye" : "eyeOff", 13));
     eyeBtn.addEventListener("click", () => {
       revealed = !revealed;
-      valInput.type = revealed ? "text" : "password";
+      rawValInput.type = revealed ? "text" : "password";
       eyeBtn.textContent = "";
       eyeBtn.appendChild(icon(revealed ? "eye" : "eyeOff", 13));
     });
@@ -1124,8 +1302,9 @@ function renderVariables() {
     delBtn.addEventListener("click", () => {
       draftRule.variables.splice(idx, 1);
       renderVariables();
+      refreshAllTokenFields();
     });
-    row.append(keyInput, valInput, secBtn, eyeBtn, delBtn);
+    row.append(keyInput, valControl, secBtn, eyeBtn, delBtn);
     elVarsList.appendChild(row);
   });
 }
@@ -1150,28 +1329,32 @@ function renderActionValueControl(valArea, step) {
     valArea.prepend(checkSelect);
     return;
   }
-  const inp = document.createElement("input");
-  inp.className = "action-val-input";
   if (step.action === ActionType.WAIT) {
+    const inp = document.createElement("input");
+    inp.className = "action-val-input mono";
     inp.type = "number";
     inp.min = "200";
     inp.step = "200";
-    inp.classList.add("mono");
     inp.value = String(step.waitTimeoutMs);
     inp.placeholder = "\u6700\u5927\u7B49\u5F85\u6BEB\u79D2 (\u5982 3000)";
     inp.dataset.tip = "\u7B49\u5F85\u76EE\u6807\u5143\u7D20\u51FA\u73B0\u7684\u6700\u957F\u65F6\u95F4\uFF08\u6BEB\u79D2\uFF09";
     inp.addEventListener("input", () => {
       step.waitTimeoutMs = Math.max(200, Number(inp.value) || 200);
     });
-  } else {
-    inp.type = "text";
-    inp.value = step.value;
-    inp.placeholder = step.action === ActionType.SELECT ? "\u4E0B\u62C9\u9009\u9879\u503C\u6216\u53EF\u89C1\u6587\u5B57" : step.action === ActionType.KEYPRESS ? "\u6309\u952E\u540D\uFF0C\u5982 Enter / Tab / Escape" : step.action === ActionType.SCROLL ? "bottom / top / \u6EDA\u52A8\u50CF\u7D20" : "\u8F93\u5165\u5185\u5BB9\u6216 {{\u53D8\u91CF}} / {{$date}}";
-    inp.addEventListener("input", () => {
-      step.value = inp.value;
-    });
+    valArea.prepend(inp);
+    return;
   }
-  valArea.prepend(inp);
+  const placeholder = step.action === ActionType.SELECT ? "\u4E0B\u62C9\u9009\u9879\u503C\u6216\u53EF\u89C1\u6587\u5B57" : step.action === ActionType.KEYPRESS ? "\u6309\u952E\u540D\uFF0C\u5982 Enter / Tab / Escape" : step.action === ActionType.SCROLL ? "bottom / top / \u6EDA\u52A8\u50CF\u7D20" : "\u8F93\u5165\u5185\u5BB9\u6216 {{\u53D8\u91CF}} / {{$date}}";
+  const tokenField = createTokenInput({
+    value: step.value,
+    placeholder,
+    className: "bare",
+    getVariables: () => draftRule?.variables || [],
+    onInput: (val) => {
+      step.value = val;
+    }
+  });
+  valArea.prepend(tokenField);
 }
 var dragSourceIdx = null;
 function renderSteps() {

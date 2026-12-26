@@ -23,7 +23,7 @@ import {
 } from '../shared/schema.js';
 import { Store } from '../shared/storage.js';
 import { icon } from './icons.js';
-import { createCustomSelect, initTooltipEngine } from './ui-kit.js';
+import { createCustomSelect, createTokenInput, initTooltipEngine } from './ui-kit.js';
 
 let rules = [];
 let selectedId = null;
@@ -391,6 +391,12 @@ function renderUrlMatches() {
   runUrlTester();
 }
 
+function refreshAllTokenFields() {
+  document.querySelectorAll('.token-field').forEach((el) => {
+    if (typeof el.refreshTokens === 'function') el.refreshTokens();
+  });
+}
+
 function renderVariables() {
   elVarsList.textContent = '';
   if (!draftRule) return;
@@ -416,15 +422,33 @@ function renderVariables() {
     keyInput.dataset.tip = '在动作值里用 {{变量名}} 引用此变量';
     keyInput.addEventListener('input', () => {
       draftRule.variables[idx].key = keyInput.value.trim();
+      refreshAllTokenFields();
     });
 
-    const valInput = document.createElement('input');
-    valInput.type = v.secret ? 'password' : 'text';
-    valInput.placeholder = '值（支持 {{$date}} {{$rand:6}}）';
-    valInput.value = v.value;
-    valInput.addEventListener('input', () => {
-      draftRule.variables[idx].value = valInput.value;
-    });
+    let valControl;
+    let rawValInput;
+    if (v.secret) {
+      rawValInput = document.createElement('input');
+      rawValInput.type = 'password';
+      rawValInput.placeholder = '值（支持 {{$date}} {{$rand:6}}）';
+      rawValInput.value = v.value;
+      rawValInput.addEventListener('input', () => {
+        draftRule.variables[idx].value = rawValInput.value;
+        refreshAllTokenFields();
+      });
+      valControl = rawValInput;
+    } else {
+      valControl = createTokenInput({
+        value: v.value,
+        placeholder: '值（支持 {{$date}} {{$rand:6}}）',
+        allowRuleVars: false,
+        onInput: (val) => {
+          draftRule.variables[idx].value = val;
+          refreshAllTokenFields();
+        }
+      });
+      rawValInput = valControl.input;
+    }
 
     const secBtn = document.createElement('button');
     secBtn.type = 'button';
@@ -436,6 +460,7 @@ function renderVariables() {
     secBtn.addEventListener('click', () => {
       draftRule.variables[idx].secret = !draftRule.variables[idx].secret;
       renderVariables();
+      refreshAllTokenFields();
     });
 
     let revealed = !v.secret;
@@ -446,7 +471,7 @@ function renderVariables() {
     eyeBtn.appendChild(icon(revealed ? 'eye' : 'eyeOff', 13));
     eyeBtn.addEventListener('click', () => {
       revealed = !revealed;
-      valInput.type = revealed ? 'text' : 'password';
+      rawValInput.type = revealed ? 'text' : 'password';
       eyeBtn.textContent = '';
       eyeBtn.appendChild(icon(revealed ? 'eye' : 'eyeOff', 13));
     });
@@ -459,9 +484,10 @@ function renderVariables() {
     delBtn.addEventListener('click', () => {
       draftRule.variables.splice(idx, 1);
       renderVariables();
+      refreshAllTokenFields();
     });
 
-    row.append(keyInput, valInput, secBtn, eyeBtn, delBtn);
+    row.append(keyInput, valControl, secBtn, eyeBtn, delBtn);
     elVarsList.appendChild(row);
   });
 }
@@ -491,35 +517,41 @@ function renderActionValueControl(valArea, step) {
     return;
   }
 
-  const inp = document.createElement('input');
-  inp.className = 'action-val-input';
   if (step.action === ActionType.WAIT) {
+    const inp = document.createElement('input');
+    inp.className = 'action-val-input mono';
     inp.type = 'number';
     inp.min = '200';
     inp.step = '200';
-    inp.classList.add('mono');
     inp.value = String(step.waitTimeoutMs);
     inp.placeholder = '最大等待毫秒 (如 3000)';
     inp.dataset.tip = '等待目标元素出现的最长时间（毫秒）';
     inp.addEventListener('input', () => {
       step.waitTimeoutMs = Math.max(200, Number(inp.value) || 200);
     });
-  } else {
-    inp.type = 'text';
-    inp.value = step.value;
-    inp.placeholder =
-      step.action === ActionType.SELECT
-        ? '下拉选项值或可见文字'
-        : step.action === ActionType.KEYPRESS
-          ? '按键名，如 Enter / Tab / Escape'
-          : step.action === ActionType.SCROLL
-            ? 'bottom / top / 滚动像素'
-            : '输入内容或 {{变量}} / {{$date}}';
-    inp.addEventListener('input', () => {
-      step.value = inp.value;
-    });
+    valArea.prepend(inp);
+    return;
   }
-  valArea.prepend(inp);
+
+  const placeholder =
+    step.action === ActionType.SELECT
+      ? '下拉选项值或可见文字'
+      : step.action === ActionType.KEYPRESS
+        ? '按键名，如 Enter / Tab / Escape'
+        : step.action === ActionType.SCROLL
+          ? 'bottom / top / 滚动像素'
+          : '输入内容或 {{变量}} / {{$date}}';
+
+  const tokenField = createTokenInput({
+    value: step.value,
+    placeholder,
+    className: 'bare',
+    getVariables: () => draftRule?.variables || [],
+    onInput: (val) => {
+      step.value = val;
+    }
+  });
+  valArea.prepend(tokenField);
 }
 
 let dragSourceIdx = null;

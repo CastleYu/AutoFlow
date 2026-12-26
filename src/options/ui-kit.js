@@ -1,4 +1,5 @@
 import { icon } from './icons.js';
+import { interpolate } from '../shared/matcher.js';
 
 let activeMenu = null;
 let activeTrigger = null;
@@ -205,4 +206,127 @@ export function initTooltipEngine() {
 
   document.addEventListener('pointerdown', hide, true);
   window.addEventListener('scroll', hide, true);
+}
+
+const TOKEN_RE = /\{\{\s*([a-zA-Z0-9_.:$-]+)\s*\}\}/g;
+
+const BUILTIN_DYNAMIC_RE = /^(\$date|\$time|\$timestamp|\$host|\$rand(:\d+)?|\$query:[a-zA-Z0-9_.-]+)$/;
+
+/**
+ * Wraps a standard <input> with a clickable token-pill overlay for active variables
+ * ({{var}} present in getVariables() or built-in {{$date}} / {{$rand:6}} etc.).
+ * Clicking or focusing seamlessly reveals the real native <input> for full editability.
+ */
+export function createTokenInput({
+  value = '',
+  placeholder = '',
+  className = '',
+  getVariables = () => [],
+  allowRuleVars = true,
+  onInput
+}) {
+  const wrap = document.createElement('div');
+  wrap.className = `token-field ${className}`.trim();
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'token-native-input';
+  input.value = value;
+  input.placeholder = placeholder;
+
+  const overlay = document.createElement('div');
+  overlay.className = 'token-overlay';
+
+  const renderOverlay = () => {
+    const text = input.value || '';
+    const vars = getVariables() || [];
+    const varMap = new Map();
+    for (const v of vars) {
+      if (v && v.key) varMap.set(v.key, v);
+    }
+
+    let hasActiveToken = false;
+    const frag = document.createDocumentFragment();
+    let lastIdx = 0;
+    TOKEN_RE.lastIndex = 0;
+    let match;
+
+    while ((match = TOKEN_RE.exec(text)) !== null) {
+      const [raw, key] = match;
+      const isDynamic = BUILTIN_DYNAMIC_RE.test(key);
+      const ruleVar = allowRuleVars ? varMap.get(key) : null;
+
+      if (!isDynamic && !ruleVar) {
+        continue;
+      }
+
+      hasActiveToken = true;
+      if (match.index > lastIdx) {
+        frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+      }
+
+      const pill = document.createElement('span');
+      if (isDynamic) {
+        pill.className = 'var-pill dynamic';
+        const preview = interpolate(raw, [], { url: location.href });
+        pill.dataset.tip = `动态变量 ${key} → 当前值：${preview || '(随网址变化)'}（点击可编辑）`;
+        pill.append(icon('sparkles', 11, 2.1), document.createTextNode(key));
+      } else {
+        pill.className = `var-pill ${ruleVar.secret ? 'secret' : 'rule'}`;
+        const preview = ruleVar.secret
+          ? '••••••••（敏感变量）'
+          : interpolate(ruleVar.value || '', vars, { url: location.href }) || '(空值)';
+        pill.dataset.tip = `变量 ${key} = ${preview}（点击可编辑）`;
+        if (ruleVar.secret) pill.appendChild(icon('lock', 10, 2.2));
+        pill.appendChild(document.createTextNode(key));
+      }
+
+      frag.appendChild(pill);
+      lastIdx = match.index + raw.length;
+    }
+
+    if (!hasActiveToken) {
+      wrap.classList.remove('has-tokens');
+      overlay.textContent = '';
+      return;
+    }
+
+    if (lastIdx < text.length) {
+      frag.appendChild(document.createTextNode(text.slice(lastIdx)));
+    }
+    overlay.textContent = '';
+    overlay.appendChild(frag);
+    wrap.classList.add('has-tokens');
+  };
+
+  overlay.addEventListener('click', () => {
+    wrap.classList.add('editing');
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
+
+  input.addEventListener('focus', () => {
+    wrap.classList.add('editing');
+  });
+
+  input.addEventListener('blur', () => {
+    wrap.classList.remove('editing');
+    renderOverlay();
+  });
+
+  input.addEventListener('input', () => {
+    onInput?.(input.value);
+  });
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      input.blur();
+    }
+  });
+
+  wrap.append(input, overlay);
+  wrap.input = input;
+  wrap.refreshTokens = renderOverlay;
+  renderOverlay();
+  return wrap;
 }
