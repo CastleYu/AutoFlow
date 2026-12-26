@@ -73,12 +73,15 @@
             </div>
 
             <div class="cmd-actions">
-              <label class="toggle-chip" data-tip="勾选后访问匹配网址会自动运行；取消勾选则暂不生效">
-                <input type="checkbox" id="f-enabled">
-                <span>启用</span>
-              </label>
-              <button class="icon-btn-bar" id="btn-clone-rule" type="button" data-tip="复制当前规则为新实例（适合同项目多 IP 不同密码场景）"></button>
-              <button class="icon-btn-bar danger" id="btn-delete-rule" type="button" data-tip="删除当前规则（需二次确认）"></button>
+              <div class="rule-ops-group">
+                <label class="pill-switch" data-tip="切换规则启用或停用">
+                  <input type="checkbox" id="f-enabled">
+                  <span class="pill-track"></span>
+                </label>
+                <span class="ops-divider"></span>
+                <button class="ops-btn" id="btn-clone-rule" type="button" data-tip="复制当前规则为新实例"></button>
+                <button class="ops-btn danger" id="btn-delete-rule" type="button" data-tip="删除当前规则"></button>
+              </div>
               <button class="btn xs primary with-ico" id="btn-save-rule" type="submit" data-tip="保存当前规则的全部修改">保存</button>
             </div>
           </header>

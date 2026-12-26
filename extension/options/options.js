@@ -756,6 +756,7 @@ function initTooltipEngine() {
 var rules = [];
 var selectedId = null;
 var draftRule = null;
+var pendingDeleteId = null;
 var lastPick = null;
 var triggerSelectWidget = null;
 var expandedSteps = /* @__PURE__ */ new Set();
@@ -897,6 +898,29 @@ function updateGroupSelects() {
     if (groups.includes(prev)) sel.value = prev;
   }
 }
+function requestDeleteRule(rule) {
+  if (!rule) return;
+  pendingDeleteId = rule.id;
+  document.getElementById("delete-dialog-msg").textContent = `\u786E\u5B9A\u5220\u9664\u300C${rule.name}\u300D\u5417\uFF1F`;
+  elDeleteDialog.showModal();
+}
+async function toggleRuleEnabled(ruleId, enabled) {
+  rules = rules.map((r) => r.id === ruleId ? { ...r, enabled } : r);
+  if (draftRule && draftRule.id === ruleId) {
+    draftRule.enabled = enabled;
+    document.getElementById("f-enabled").checked = enabled;
+  }
+  await persistRules();
+  notify(enabled ? "\u89C4\u5219\u5DF2\u542F\u7528" : "\u89C4\u5219\u5DF2\u505C\u7528");
+}
+async function cloneRuleById(rule) {
+  if (!rule) return;
+  const copy = cloneRuleForInstance(rule);
+  rules.unshift(copy);
+  await persistRules();
+  selectRule(copy.id);
+  notify(`\u5DF2\u590D\u5236\u300C${rule.name}\u300D`);
+}
 function renderSidebar() {
   const kw = elSearch.value.trim().toLowerCase();
   const grp = elFilterGroup.value;
@@ -924,27 +948,37 @@ function renderSidebar() {
     top.className = "rule-item-top";
     const titleWrap = document.createElement("div");
     titleWrap.className = "rule-item-title";
-    const dot = document.createElement("span");
-    dot.className = `dot ${rule.enabled ? "on" : ""}`;
-    dot.dataset.tip = rule.enabled ? "\u5DF2\u542F\u7528" : "\u5DF2\u505C\u7528";
     const name = document.createElement("span");
     name.className = "rule-item-name";
     name.textContent = rule.name;
-    titleWrap.append(dot, name);
+    titleWrap.appendChild(name);
+    const ops = document.createElement("div");
+    ops.className = "rule-item-ops";
+    ops.addEventListener("click", (e) => e.stopPropagation());
+    const swLabel = document.createElement("label");
+    swLabel.className = "pill-switch rail-mini";
+    swLabel.dataset.tip = rule.enabled ? "\u5DF2\u542F\u7528\uFF08\u70B9\u51FB\u505C\u7528\uFF09" : "\u5DF2\u505C\u7528\uFF08\u70B9\u51FB\u542F\u7528\uFF09";
+    const swInput = document.createElement("input");
+    swInput.type = "checkbox";
+    swInput.checked = rule.enabled;
+    swInput.addEventListener("change", () => toggleRuleEnabled(rule.id, swInput.checked));
+    const swTrack = document.createElement("span");
+    swTrack.className = "pill-track";
+    swLabel.append(swInput, swTrack);
     const cloneBtn = document.createElement("button");
     cloneBtn.type = "button";
-    cloneBtn.className = "clone-mini";
-    cloneBtn.dataset.tip = "\u590D\u5236\u6B64\u89C4\u5219\u4E3A\u65B0\u5B9E\u4F8B";
+    cloneBtn.className = "rail-op-btn";
+    cloneBtn.dataset.tip = "\u590D\u5236\u89C4\u5219";
     cloneBtn.appendChild(icon("copy", 12));
-    cloneBtn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      const copy = cloneRuleForInstance(rule);
-      rules.unshift(copy);
-      await persistRules();
-      selectRule(copy.id);
-      notify(`\u5DF2\u590D\u5236\u300C${rule.name}\u300D`);
-    });
-    top.append(titleWrap, cloneBtn);
+    cloneBtn.addEventListener("click", () => cloneRuleById(rule));
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "rail-op-btn danger";
+    delBtn.dataset.tip = "\u5220\u9664\u89C4\u5219";
+    delBtn.appendChild(icon("trash", 12));
+    delBtn.addEventListener("click", () => requestDeleteRule(rule));
+    ops.append(swLabel, cloneBtn, delBtn);
+    top.append(titleWrap, ops);
     const sub = document.createElement("div");
     sub.className = "rule-item-sub";
     const pat = document.createElement("span");
@@ -1584,29 +1618,30 @@ elForm.addEventListener("submit", async (e) => {
   selectRule(updated.id);
   notify("\u89C4\u5219\u5DF2\u4FDD\u5B58");
 });
-document.getElementById("btn-clone-rule").addEventListener("click", async () => {
+document.getElementById("f-enabled").addEventListener("change", async (e) => {
   if (!draftRule) return;
-  const copy = cloneRuleForInstance(draftRule);
-  rules.unshift(copy);
-  await persistRules();
-  selectRule(copy.id);
-  notify("\u5DF2\u590D\u5236\u89C4\u5219");
+  await toggleRuleEnabled(draftRule.id, e.target.checked);
+});
+document.getElementById("btn-clone-rule").addEventListener("click", async () => {
+  await cloneRuleById(draftRule);
 });
 document.getElementById("btn-delete-rule").addEventListener("click", () => {
-  if (!draftRule) return;
-  document.getElementById("delete-dialog-msg").textContent = `\u786E\u5B9A\u5220\u9664\u300C${draftRule.name}\u300D\u5417\uFF1F`;
-  elDeleteDialog.showModal();
+  requestDeleteRule(draftRule);
 });
 document.getElementById("btn-cancel-delete").addEventListener("click", () => {
+  pendingDeleteId = null;
   elDeleteDialog.close();
 });
 document.getElementById("btn-confirm-delete").addEventListener("click", async () => {
-  if (!draftRule) return;
-  const targetId = draftRule.id;
+  const targetId = pendingDeleteId || draftRule?.id;
+  if (!targetId) return;
+  pendingDeleteId = null;
   rules = rules.filter((r) => r.id !== targetId);
   await persistRules();
   elDeleteDialog.close();
-  selectRule(rules[0]?.id || null);
+  if (selectedId === targetId) {
+    selectRule(rules[0]?.id || null);
+  }
   notify("\u5DF2\u5220\u9664");
 });
 function buildExportJson() {

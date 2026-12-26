@@ -28,6 +28,7 @@ import { createCustomSelect, initTooltipEngine } from './ui-kit.js';
 let rules = [];
 let selectedId = null;
 let draftRule = null;
+let pendingDeleteId = null;
 let lastPick = null;
 let triggerSelectWidget = null;
 const expandedSteps = new Set();
@@ -192,6 +193,32 @@ function updateGroupSelects() {
   }
 }
 
+function requestDeleteRule(rule) {
+  if (!rule) return;
+  pendingDeleteId = rule.id;
+  document.getElementById('delete-dialog-msg').textContent = `确定删除「${rule.name}」吗？`;
+  elDeleteDialog.showModal();
+}
+
+async function toggleRuleEnabled(ruleId, enabled) {
+  rules = rules.map((r) => (r.id === ruleId ? { ...r, enabled } : r));
+  if (draftRule && draftRule.id === ruleId) {
+    draftRule.enabled = enabled;
+    document.getElementById('f-enabled').checked = enabled;
+  }
+  await persistRules();
+  notify(enabled ? '规则已启用' : '规则已停用');
+}
+
+async function cloneRuleById(rule) {
+  if (!rule) return;
+  const copy = cloneRuleForInstance(rule);
+  rules.unshift(copy);
+  await persistRules();
+  selectRule(copy.id);
+  notify(`已复制「${rule.name}」`);
+}
+
 function renderSidebar() {
   const kw = elSearch.value.trim().toLowerCase();
   const grp = elFilterGroup.value;
@@ -228,29 +255,42 @@ function renderSidebar() {
 
     const titleWrap = document.createElement('div');
     titleWrap.className = 'rule-item-title';
-    const dot = document.createElement('span');
-    dot.className = `dot ${rule.enabled ? 'on' : ''}`;
-    dot.dataset.tip = rule.enabled ? '已启用' : '已停用';
     const name = document.createElement('span');
     name.className = 'rule-item-name';
     name.textContent = rule.name;
-    titleWrap.append(dot, name);
+    titleWrap.appendChild(name);
+
+    const ops = document.createElement('div');
+    ops.className = 'rule-item-ops';
+    ops.addEventListener('click', (e) => e.stopPropagation());
+
+    const swLabel = document.createElement('label');
+    swLabel.className = 'pill-switch rail-mini';
+    swLabel.dataset.tip = rule.enabled ? '已启用（点击停用）' : '已停用（点击启用）';
+    const swInput = document.createElement('input');
+    swInput.type = 'checkbox';
+    swInput.checked = rule.enabled;
+    swInput.addEventListener('change', () => toggleRuleEnabled(rule.id, swInput.checked));
+    const swTrack = document.createElement('span');
+    swTrack.className = 'pill-track';
+    swLabel.append(swInput, swTrack);
 
     const cloneBtn = document.createElement('button');
     cloneBtn.type = 'button';
-    cloneBtn.className = 'clone-mini';
-    cloneBtn.dataset.tip = '复制此规则为新实例';
+    cloneBtn.className = 'rail-op-btn';
+    cloneBtn.dataset.tip = '复制规则';
     cloneBtn.appendChild(icon('copy', 12));
-    cloneBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const copy = cloneRuleForInstance(rule);
-      rules.unshift(copy);
-      await persistRules();
-      selectRule(copy.id);
-      notify(`已复制「${rule.name}」`);
-    });
+    cloneBtn.addEventListener('click', () => cloneRuleById(rule));
 
-    top.append(titleWrap, cloneBtn);
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'rail-op-btn danger';
+    delBtn.dataset.tip = '删除规则';
+    delBtn.appendChild(icon('trash', 12));
+    delBtn.addEventListener('click', () => requestDeleteRule(rule));
+
+    ops.append(swLabel, cloneBtn, delBtn);
+    top.append(titleWrap, ops);
 
     const sub = document.createElement('div');
     sub.className = 'rule-item-sub';
@@ -1010,34 +1050,35 @@ elForm.addEventListener('submit', async (e) => {
   notify('规则已保存');
 });
 
-// Clone rule
-document.getElementById('btn-clone-rule').addEventListener('click', async () => {
+// Command bar unified rule actions: Enable toggle, Clone, Delete
+document.getElementById('f-enabled').addEventListener('change', async (e) => {
   if (!draftRule) return;
-  const copy = cloneRuleForInstance(draftRule);
-  rules.unshift(copy);
-  await persistRules();
-  selectRule(copy.id);
-  notify('已复制规则');
+  await toggleRuleEnabled(draftRule.id, e.target.checked);
 });
 
-// Delete rule
+document.getElementById('btn-clone-rule').addEventListener('click', async () => {
+  await cloneRuleById(draftRule);
+});
+
 document.getElementById('btn-delete-rule').addEventListener('click', () => {
-  if (!draftRule) return;
-  document.getElementById('delete-dialog-msg').textContent = `确定删除「${draftRule.name}」吗？`;
-  elDeleteDialog.showModal();
+  requestDeleteRule(draftRule);
 });
 
 document.getElementById('btn-cancel-delete').addEventListener('click', () => {
+  pendingDeleteId = null;
   elDeleteDialog.close();
 });
 
 document.getElementById('btn-confirm-delete').addEventListener('click', async () => {
-  if (!draftRule) return;
-  const targetId = draftRule.id;
+  const targetId = pendingDeleteId || draftRule?.id;
+  if (!targetId) return;
+  pendingDeleteId = null;
   rules = rules.filter((r) => r.id !== targetId);
   await persistRules();
   elDeleteDialog.close();
-  selectRule(rules[0]?.id || null);
+  if (selectedId === targetId) {
+    selectRule(rules[0]?.id || null);
+  }
   notify('已删除');
 });
 
