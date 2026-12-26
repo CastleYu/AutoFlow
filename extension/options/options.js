@@ -536,6 +536,7 @@ var draftRule = null;
 var lastPick = null;
 var expandedSteps = /* @__PURE__ */ new Set();
 var elCards = document.getElementById("rule-cards");
+var elStats = document.getElementById("header-stats");
 var elSearch = document.getElementById("search-rules");
 var elFilterGroup = document.getElementById("filter-group");
 var elExportGroup = document.getElementById("export-group");
@@ -543,10 +544,11 @@ var elEditorEmpty = document.getElementById("editor-empty");
 var elForm = document.getElementById("rule-form");
 var elErrors = document.getElementById("form-errors");
 var elUrlList = document.getElementById("url-matches-list");
+var elUrlCountTag = document.getElementById("url-count-tag");
 var elVarsList = document.getElementById("vars-list");
-var elVarsDrawer = document.getElementById("vars-drawer");
 var elVarsCountMeta = document.getElementById("vars-count-meta");
 var elStepsList = document.getElementById("steps-list");
+var elStepsCountTag = document.getElementById("steps-count-tag");
 var elToast = document.getElementById("page-toast");
 var elTesterDrawer = document.getElementById("tester-drawer");
 var elTesterInput = document.getElementById("url-tester-input");
@@ -638,6 +640,8 @@ function hasStepAdvancedConfig(step) {
   return step.when?.type && step.when.type !== ConditionType.NONE || step.repeatCount && step.repeatCount > 1 || step.retryCount && step.retryCount > 0 || step.onError && step.onError !== ErrorPolicy.STOP;
 }
 function updateGroupSelects() {
+  const enabledCount = rules.filter((r) => r.enabled).length;
+  elStats.textContent = `${enabledCount} / ${rules.length}`;
   const groups = Array.from(new Set(rules.map((r) => r.group).filter(Boolean))).sort();
   for (const sel of [elFilterGroup, elExportGroup]) {
     const prev = sel.value;
@@ -702,9 +706,14 @@ function renderSidebar() {
     });
     top.append(titleWrap, cloneBtn);
     const sub = document.createElement("div");
-    sub.className = "rule-item-sub mono";
-    const more = urlList.length > 1 ? ` (+${urlList.length - 1})` : "";
-    sub.textContent = `${urlList[0]?.pattern || "\u672A\u8BBE\u7F51\u5740"}${more}`;
+    sub.className = "rule-item-sub";
+    const pat = document.createElement("span");
+    pat.className = "rule-item-pat mono";
+    pat.textContent = urlList[0]?.pattern || "\u672A\u8BBE\u7F51\u5740";
+    const cnt = document.createElement("span");
+    cnt.className = "rule-item-cnt";
+    cnt.textContent = `${urlList.length}\u5740\xB7${rule.steps.length}\u6B65`;
+    sub.append(pat, cnt);
     item.append(top, sub);
     elCards.appendChild(item);
   }
@@ -739,6 +748,7 @@ function renderUrlMatches() {
   if (!Array.isArray(draftRule.urlMatches) || draftRule.urlMatches.length === 0) {
     draftRule.urlMatches = [normalizeUrlMatch({ type: MatchType.IP, pattern: "" })];
   }
+  elUrlCountTag.textContent = String(draftRule.urlMatches.length);
   draftRule.urlMatches.forEach((m, idx) => {
     const row = document.createElement("div");
     row.className = "url-row";
@@ -780,7 +790,14 @@ function renderVariables() {
   elVarsList.textContent = "";
   if (!draftRule) return;
   const count = draftRule.variables.length;
-  elVarsCountMeta.textContent = count > 0 ? `${count} \u4E2A\u53D8\u91CF` : "\u672A\u914D\u7F6E";
+  elVarsCountMeta.textContent = String(count);
+  if (count === 0) {
+    const empty = document.createElement("div");
+    empty.className = "muted-text";
+    empty.textContent = "\u65E0\u53D8\u91CF\uFF08\u53EF\u6DFB\u52A0 {{username}} / {{password}} \u590D\u7528\u8D26\u5BC6\uFF09";
+    elVarsList.appendChild(empty);
+    return;
+  }
   draftRule.variables.forEach((v, idx) => {
     const row = document.createElement("div");
     row.className = "var-row";
@@ -830,6 +847,7 @@ function renderVariables() {
 function renderSteps() {
   elStepsList.textContent = "";
   if (!draftRule) return;
+  elStepsCountTag.textContent = String(draftRule.steps.length);
   const actionOpts = [
     [ActionType.INPUT, "\u8F93\u5165"],
     [ActionType.CLICK, "\u70B9\u51FB"],
@@ -861,7 +879,7 @@ function renderSteps() {
     main.className = "step-main";
     const num = document.createElement("span");
     num.className = "step-num";
-    num.textContent = String(idx + 1);
+    num.textContent = String(idx + 1).padStart(2, "0");
     const toneClass = step.action === ActionType.INPUT ? "tone-input" : step.action === ActionType.CLICK ? "tone-click" : step.action === ActionType.CHECK ? "tone-check" : step.action === ActionType.SELECT ? "tone-select" : "tone-util";
     const actionGroup = document.createElement("div");
     actionGroup.className = `action-group ${toneClass}`;
@@ -1097,7 +1115,6 @@ function bindEditor(rule) {
   document.getElementById("f-trigger").value = draftRule.triggerMode;
   document.getElementById("f-cooldown").value = String(draftRule.cooldownMs);
   document.getElementById("f-notes").value = draftRule.notes;
-  elVarsDrawer.open = draftRule.variables.length > 0;
   renderUrlMatches();
   renderVariables();
   renderSteps();

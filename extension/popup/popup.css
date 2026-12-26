@@ -25,9 +25,10 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  padding: 11px 14px;
+  background: #13161E;
+  color: #FFFFFF;
+  border-bottom: 1px solid #252B3B;
 }
 
 .brand {

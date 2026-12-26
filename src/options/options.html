@@ -7,222 +7,220 @@
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-left">
-      <div class="brand">
-        <img src="../icons/icon-48.png" alt="AutoFlow" width="22" height="22">
-        <span class="brand-name">AutoFlow</span>
+  <div class="shell">
+    <!-- LEFT GRAPHITE NAVIGATION & RULE RAIL -->
+    <aside class="rail">
+      <div class="rail-brand">
+        <div class="brand-mark">
+          <img src="../icons/icon-48.png" alt="AutoFlow" width="20" height="20">
+          <span class="brand-name">AutoFlow</span>
+        </div>
+        <span class="stat-badge" id="header-stats">0 / 0</span>
       </div>
-      <nav class="nav-tabs" role="tablist">
+
+      <nav class="rail-nav" role="tablist">
         <button class="nav-tab active" data-tab="rules" type="button">规则</button>
         <button class="nav-tab" data-tab="transfer" type="button">导入导出</button>
-        <button class="nav-tab" data-tab="logs" type="button">执行日志</button>
+        <button class="nav-tab" data-tab="logs" type="button">日志</button>
       </nav>
-    </div>
 
-    <div class="topbar-right">
-      <label class="top-toggle">
-        <input type="checkbox" id="set-global-enabled">
-        <span>启用自动执行</span>
-      </label>
-      <label class="top-toggle">
-        <input type="checkbox" id="set-show-toast">
-        <span>页面提示</span>
-      </label>
-    </div>
-  </header>
-
-  <main class="workspace">
-    <!-- TAB 1: CLEAN 2-PANE WORKSPACE -->
-    <section class="panel active" id="panel-rules">
-      <aside class="sidebar">
-        <div class="sidebar-head">
-          <input type="search" id="search-rules" placeholder="搜索规则或网址...">
-          <div class="sidebar-btns">
-            <button class="btn primary sm" id="btn-add-rule" type="button">+ 新建</button>
-            <button class="btn sm" id="btn-add-template" type="button">预设</button>
-            <select id="filter-group" class="group-filter" title="按分组筛选">
-              <option value="">全部分组</option>
-            </select>
-          </div>
+      <div class="rail-tools">
+        <input type="search" id="search-rules" class="rail-search" placeholder="搜索规则、IP 或关键字...">
+        <div class="rail-btn-row">
+          <button class="btn-rail primary" id="btn-add-rule" type="button">+ 新建</button>
+          <button class="btn-rail" id="btn-add-template" type="button">预设</button>
+          <select id="filter-group" class="rail-select" title="按分组筛选">
+            <option value="">全部分组</option>
+          </select>
         </div>
-        <div class="rule-list" id="rule-cards"></div>
-      </aside>
+      </div>
 
-      <section class="canvas" id="editor-wrap">
+      <div class="rule-list" id="rule-cards"></div>
+
+      <div class="rail-footer">
+        <label class="rail-toggle">
+          <input type="checkbox" id="set-global-enabled">
+          <span>全局自动执行</span>
+        </label>
+        <label class="rail-toggle">
+          <input type="checkbox" id="set-show-toast">
+          <span>页面提示</span>
+        </label>
+      </div>
+    </aside>
+
+    <!-- RIGHT FULL-BLEED WORKSPACE -->
+    <main class="main-stage">
+      <!-- TAB 1: RULE EDITOR -->
+      <section class="panel active" id="panel-rules">
         <div class="editor-empty" id="editor-empty">
-          <div class="empty-title">选择一条规则开始编辑</div>
-          <p>或点击左侧「+ 新建」「预设」快速创建自动化。</p>
+          <div class="empty-title">选择一条自动化规则</div>
+          <p>或点击左侧「+ 新建」「预设」开始配置。</p>
         </div>
 
         <form id="rule-form" class="editor-form" hidden>
-          <!-- Clean Sticky Header with Inline Editable Rule Name -->
-          <div class="editor-header">
-            <div class="title-area">
-              <input type="text" id="f-name" class="title-input" required placeholder="输入自动化规则名称...">
+          <header class="cmd-bar">
+            <input type="text" id="f-name" class="title-input" required placeholder="输入规则名称...">
+
+            <div class="cmd-meta">
+              <input type="text" id="f-group" class="meta-pill" placeholder="分组" title="项目分组">
+              <select id="f-trigger" class="meta-pill" title="触发方式">
+                <option value="auto">自动触发</option>
+                <option value="manual">仅手动</option>
+              </select>
+              <label class="meta-num" title="同页防循环冷却时间">
+                <span>冷却</span>
+                <input type="number" id="f-cooldown" min="0" step="500" value="8000">
+                <span>ms</span>
+              </label>
             </div>
-            <div class="header-actions">
-              <label class="switch-inline" title="启用或停用此规则">
+
+            <div class="cmd-actions">
+              <label class="toggle-chip" title="启用或停用此规则">
                 <input type="checkbox" id="f-enabled">
                 <span>启用</span>
               </label>
-              <button class="btn sm" id="btn-clone-rule" type="button">复制</button>
-              <button class="btn sm ghost-danger" id="btn-delete-rule" type="button">删除</button>
-              <button class="btn sm primary" type="submit">保存</button>
+              <button class="btn xs" id="btn-clone-rule" type="button">复制</button>
+              <button class="btn xs ghost-danger" id="btn-delete-rule" type="button">删除</button>
+              <button class="btn xs primary" type="submit">保存</button>
             </div>
-          </div>
+          </header>
 
           <div class="editor-body">
-            <div class="editor-inner">
-              <div class="error-box" id="form-errors" hidden></div>
+            <div class="error-box" id="form-errors" hidden></div>
 
-              <!-- 1. URL RULES -->
-              <section class="block">
-                <div class="block-head">
-                  <h3>适用网址</h3>
-                  <div class="block-ops">
+            <!-- TOP 2-COLUMN INSTRUMENT GRID: URLS + VARIABLES -->
+            <div class="top-split">
+              <section class="panel-card">
+                <div class="card-head">
+                  <div class="card-title">
+                    <span class="eyebrow">01</span>
+                    <h3>适用网址</h3>
+                    <span class="count-tag" id="url-count-tag"></span>
+                  </div>
+                  <div class="card-ops">
                     <button class="link-btn" id="btn-toggle-tester" type="button">测试网址</button>
-                    <button class="btn sm" id="btn-add-url" type="button">+ 添加网址</button>
+                    <button class="btn xs" id="btn-add-url" type="button">+ 添加网址</button>
                   </div>
                 </div>
                 <div id="url-matches-list" class="url-list"></div>
 
                 <div class="tester-drawer" id="tester-drawer" hidden>
-                  <input type="text" id="url-tester-input" class="mono" placeholder="粘贴任意网址验证是否命中，如 http://192.168.3.23:8080/login">
-                  <span class="tester-badge" id="url-tester-result">等待输入</span>
+                  <input type="text" id="url-tester-input" class="mono" placeholder="粘贴网址验证命中，如 http://192.168.3.23:8080/login">
+                  <span class="tester-badge" id="url-tester-result">待测</span>
                 </div>
               </section>
 
-              <!-- 2. ACTION STEPS -->
-              <section class="block">
-                <div class="block-head">
-                  <h3>执行动作</h3>
-                  <div class="block-ops">
-                    <span class="pick-hint" id="editor-pick-hint" hidden></span>
-                    <button class="btn sm primary" id="btn-add-step" type="button">+ 添加动作</button>
+              <section class="panel-card">
+                <div class="card-head">
+                  <div class="card-title">
+                    <span class="eyebrow">02</span>
+                    <h3>变量参数</h3>
+                    <span class="count-tag" id="vars-count-meta"></span>
+                  </div>
+                  <div class="card-ops">
+                    <button class="btn xs" id="btn-add-var" type="button">+ 添加变量</button>
                   </div>
                 </div>
-                <div id="steps-list" class="steps-list"></div>
+                <div id="vars-list" class="vars-list"></div>
+                <input type="text" id="f-notes" class="notes-inline" placeholder="备注说明（可选）">
               </section>
-
-              <!-- 3. COLLAPSIBLE VARIABLES & SETTINGS -->
-              <details class="advanced-drawer" id="vars-drawer">
-                <summary>
-                  <span>变量参数（用于多实例复用账密）</span>
-                  <span class="summary-meta" id="vars-count-meta"></span>
-                </summary>
-                <div class="drawer-content">
-                  <div id="vars-list" class="vars-list"></div>
-                  <button class="btn sm" id="btn-add-var" type="button">+ 添加变量</button>
-                </div>
-              </details>
-
-              <details class="advanced-drawer" id="meta-drawer">
-                <summary>
-                  <span>更多设置（分组、触发方式、冷却时间、备注）</span>
-                </summary>
-                <div class="drawer-content meta-grid">
-                  <label class="field">
-                    <span>项目分组</span>
-                    <input type="text" id="f-group" placeholder="默认分组">
-                  </label>
-                  <label class="field">
-                    <span>触发方式</span>
-                    <select id="f-trigger">
-                      <option value="auto">匹配网址自动执行</option>
-                      <option value="manual">仅弹窗手动执行</option>
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span>同页冷却 (ms)</span>
-                    <input type="number" id="f-cooldown" min="0" step="500" value="8000">
-                  </label>
-                  <label class="field span-3">
-                    <span>备注</span>
-                    <input type="text" id="f-notes" placeholder="可选备注">
-                  </label>
-                </div>
-              </details>
             </div>
+
+            <!-- FULL-WIDTH CONNECTED EXECUTION PIPELINE -->
+            <section class="panel-card pipeline-card">
+              <div class="card-head">
+                <div class="card-title">
+                  <span class="eyebrow">03</span>
+                  <h3>执行动作流</h3>
+                  <span class="count-tag" id="steps-count-tag"></span>
+                </div>
+                <div class="card-ops">
+                  <span class="pick-hint" id="editor-pick-hint" hidden></span>
+                  <button class="btn xs primary" id="btn-add-step" type="button">+ 添加动作</button>
+                </div>
+              </div>
+              <div id="steps-list" class="steps-pipeline"></div>
+            </section>
           </div>
         </form>
       </section>
-    </section>
 
-    <!-- TAB 2: TEAM IMPORT / EXPORT -->
-    <section class="panel panel-centered" id="panel-transfer">
-      <div class="transfer-grid">
-        <div class="block">
-          <div class="block-head"><h3>导出规则</h3></div>
-          <label class="field">
-            <span>分组筛选</span>
-            <select id="export-group">
-              <option value="">全部规则</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>敏感变量</span>
-            <select id="export-mode">
-              <option value="redacted">脱敏导出（清空密码等敏感变量）</option>
-              <option value="full">完整导出（含密码，仅限团队内部）</option>
-            </select>
-          </label>
-          <div class="btn-row">
-            <button class="btn primary" id="btn-export-download" type="button">下载 JSON</button>
-            <button class="btn" id="btn-export-copy" type="button">复制 JSON</button>
+      <!-- TAB 2: TEAM IMPORT / EXPORT -->
+      <section class="panel panel-padded" id="panel-transfer">
+        <div class="transfer-grid">
+          <div class="panel-card">
+            <div class="card-head"><h3>导出规则 JSON</h3></div>
+            <label class="field">
+              <span>分组筛选</span>
+              <select id="export-group">
+                <option value="">全部规则</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>敏感变量处理</span>
+              <select id="export-mode">
+                <option value="redacted">脱敏导出（清空密码等敏感变量）</option>
+                <option value="full">完整导出（含密码，仅限团队内部）</option>
+              </select>
+            </label>
+            <div class="btn-row">
+              <button class="btn primary" id="btn-export-download" type="button">下载 JSON</button>
+              <button class="btn" id="btn-export-copy" type="button">复制 JSON</button>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-head"><h3>导入规则 JSON</h3></div>
+            <label class="field">
+              <span>导入策略</span>
+              <select id="import-mode">
+                <option value="merge">合并导入（保留现有规则）</option>
+                <option value="replace">覆盖导入（替换全部）</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>选择文件或粘贴 JSON</span>
+              <input type="file" id="import-file" accept=".json,application/json">
+            </label>
+            <textarea id="import-text" class="mono import-area" rows="9" placeholder='{"schemaVersion": 3, "rules": [...]}'></textarea>
+            <div class="btn-row">
+              <button class="btn primary" id="btn-import-run" type="button">导入</button>
+              <span class="muted-text" id="import-status"></span>
+            </div>
           </div>
         </div>
+      </section>
 
-        <div class="block">
-          <div class="block-head"><h3>导入规则</h3></div>
-          <label class="field">
-            <span>导入方式</span>
-            <select id="import-mode">
-              <option value="merge">合并导入（保留现有规则）</option>
-              <option value="replace">覆盖导入（替换全部）</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>选择文件或粘贴 JSON</span>
-            <input type="file" id="import-file" accept=".json,application/json">
-          </label>
-          <textarea id="import-text" class="mono import-area" rows="8" placeholder='{"schemaVersion": 3, "rules": [...]}'></textarea>
-          <div class="btn-row">
-            <button class="btn primary" id="btn-import-run" type="button">导入</button>
-            <span class="muted-text" id="import-status"></span>
+      <!-- TAB 3: LOGS -->
+      <section class="panel panel-padded" id="panel-logs">
+        <div class="panel-card">
+          <div class="card-head">
+            <h3>最近执行日志</h3>
+            <div class="card-ops">
+              <button class="btn xs" id="btn-refresh-logs" type="button">刷新</button>
+              <button class="btn xs ghost-danger" id="btn-clear-logs" type="button">清空</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="log-table">
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>规则</th>
+                  <th>触发</th>
+                  <th>状态</th>
+                  <th>网址</th>
+                  <th>结果</th>
+                </tr>
+              </thead>
+              <tbody id="logs-tbody"></tbody>
+            </table>
           </div>
         </div>
-      </div>
-    </section>
-
-    <!-- TAB 3: LOGS -->
-    <section class="panel panel-centered" id="panel-logs">
-      <div class="block">
-        <div class="block-head">
-          <h3>最近执行日志</h3>
-          <div class="block-ops">
-            <button class="btn sm" id="btn-refresh-logs" type="button">刷新</button>
-            <button class="btn sm ghost-danger" id="btn-clear-logs" type="button">清空</button>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table class="log-table">
-            <thead>
-              <tr>
-                <th>时间</th>
-                <th>规则</th>
-                <th>触发</th>
-                <th>状态</th>
-                <th>网址</th>
-                <th>结果</th>
-              </tr>
-            </thead>
-            <tbody id="logs-tbody"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-  </main>
+      </section>
+    </main>
+  </div>
 
   <!-- Preset Dialog -->
   <dialog id="template-dialog" class="modal">

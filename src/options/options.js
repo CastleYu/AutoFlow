@@ -30,6 +30,7 @@ let lastPick = null;
 const expandedSteps = new Set();
 
 const elCards = document.getElementById('rule-cards');
+const elStats = document.getElementById('header-stats');
 const elSearch = document.getElementById('search-rules');
 const elFilterGroup = document.getElementById('filter-group');
 const elExportGroup = document.getElementById('export-group');
@@ -37,10 +38,11 @@ const elEditorEmpty = document.getElementById('editor-empty');
 const elForm = document.getElementById('rule-form');
 const elErrors = document.getElementById('form-errors');
 const elUrlList = document.getElementById('url-matches-list');
+const elUrlCountTag = document.getElementById('url-count-tag');
 const elVarsList = document.getElementById('vars-list');
-const elVarsDrawer = document.getElementById('vars-drawer');
 const elVarsCountMeta = document.getElementById('vars-count-meta');
 const elStepsList = document.getElementById('steps-list');
+const elStepsCountTag = document.getElementById('steps-count-tag');
 const elToast = document.getElementById('page-toast');
 const elTesterDrawer = document.getElementById('tester-drawer');
 const elTesterInput = document.getElementById('url-tester-input');
@@ -145,6 +147,9 @@ function hasStepAdvancedConfig(step) {
 }
 
 function updateGroupSelects() {
+  const enabledCount = rules.filter((r) => r.enabled).length;
+  elStats.textContent = `${enabledCount} / ${rules.length}`;
+
   const groups = Array.from(new Set(rules.map((r) => r.group).filter(Boolean))).sort();
   for (const sel of [elFilterGroup, elExportGroup]) {
     const prev = sel.value;
@@ -222,9 +227,14 @@ function renderSidebar() {
     top.append(titleWrap, cloneBtn);
 
     const sub = document.createElement('div');
-    sub.className = 'rule-item-sub mono';
-    const more = urlList.length > 1 ? ` (+${urlList.length - 1})` : '';
-    sub.textContent = `${urlList[0]?.pattern || '未设网址'}${more}`;
+    sub.className = 'rule-item-sub';
+    const pat = document.createElement('span');
+    pat.className = 'rule-item-pat mono';
+    pat.textContent = urlList[0]?.pattern || '未设网址';
+    const cnt = document.createElement('span');
+    cnt.className = 'rule-item-cnt';
+    cnt.textContent = `${urlList.length}址·${rule.steps.length}步`;
+    sub.append(pat, cnt);
 
     item.append(top, sub);
     elCards.appendChild(item);
@@ -264,6 +274,7 @@ function renderUrlMatches() {
   if (!Array.isArray(draftRule.urlMatches) || draftRule.urlMatches.length === 0) {
     draftRule.urlMatches = [normalizeUrlMatch({ type: MatchType.IP, pattern: '' })];
   }
+  elUrlCountTag.textContent = String(draftRule.urlMatches.length);
 
   draftRule.urlMatches.forEach((m, idx) => {
     const row = document.createElement('div');
@@ -314,7 +325,14 @@ function renderVariables() {
   elVarsList.textContent = '';
   if (!draftRule) return;
   const count = draftRule.variables.length;
-  elVarsCountMeta.textContent = count > 0 ? `${count} 个变量` : '未配置';
+  elVarsCountMeta.textContent = String(count);
+  if (count === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'muted-text';
+    empty.textContent = '无变量（可添加 {{username}} / {{password}} 复用账密）';
+    elVarsList.appendChild(empty);
+    return;
+  }
 
   draftRule.variables.forEach((v, idx) => {
     const row = document.createElement('div');
@@ -372,6 +390,7 @@ function renderVariables() {
 function renderSteps() {
   elStepsList.textContent = '';
   if (!draftRule) return;
+  elStepsCountTag.textContent = String(draftRule.steps.length);
 
   const actionOpts = [
     [ActionType.INPUT, '输入'],
@@ -407,7 +426,7 @@ function renderSteps() {
 
     const num = document.createElement('span');
     num.className = 'step-num';
-    num.textContent = String(idx + 1);
+    num.textContent = String(idx + 1).padStart(2, '0');
 
     // 1. Unified Action Pill (+ inline value for wait / keypress / scroll)
     const toneClass =
@@ -684,8 +703,6 @@ function bindEditor(rule) {
   document.getElementById('f-trigger').value = draftRule.triggerMode;
   document.getElementById('f-cooldown').value = String(draftRule.cooldownMs);
   document.getElementById('f-notes').value = draftRule.notes;
-
-  elVarsDrawer.open = draftRule.variables.length > 0;
 
   renderUrlMatches();
   renderVariables();
