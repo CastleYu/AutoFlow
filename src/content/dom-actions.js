@@ -8,7 +8,18 @@ const BUTTON_ONLY_QUERY =
   'button, a, input[type="submit"], input[type="button"], [role="button"], .ant-btn, .el-button';
 
 const FORM_CONTROL_QUERY =
-  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"]';
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"], .el-select__wrapper, .ant-select-selector, [role="combobox"]';
+
+const SPECIFIC_OPTION_QUERY =
+  '.el-select-dropdown__item, .ant-select-item-option, .arco-select-option, .n-base-select-option';
+const GENERIC_OPTION_QUERY = '[role="option"], .dropdown-item';
+
+function normalizeCjkSpaces(str) {
+  return String(str || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, '$1');
+}
 
 export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -42,9 +53,10 @@ function getSearchDocs(rootDoc = document, out = []) {
 }
 
 function getLabelText(el) {
-  return (el.textContent || el.value || el.getAttribute?.('aria-label') || '')
+  const raw = (el.textContent || el.value || el.getAttribute?.('aria-label') || '')
     .replace(/\s+/g, ' ')
     .trim();
+  return normalizeCjkSpaces(raw);
 }
 
 function queryByPlaceholder(doc, keyword, exactOnly = false) {
@@ -119,17 +131,18 @@ function queryAfterLabel(doc, keyword, exactOnly = false) {
 }
 
 function queryByButtonText(doc, keyword, exactOnly) {
+  const target = normalizeCjkSpaces(keyword);
   const candidates = Array.from(doc.querySelectorAll(CLICKABLE_QUERY)).filter(isVisible);
-  const exact = candidates.find((el) => getLabelText(el) === keyword);
+  const exact = candidates.find((el) => getLabelText(el) === target);
   if (exact) return exact;
   if (exactOnly) return null;
-  return candidates.find((el) => getLabelText(el).includes(keyword)) || null;
+  return candidates.find((el) => getLabelText(el).includes(target)) || null;
 }
 
 function queryParentTextButton(doc, raw, exactOnly = false) {
   // Syntax A: "父容器文本 >> 按钮文本"
   if (raw.includes('>>')) {
-    const [parentText, btnText] = raw.split('>>').map((s) => s.trim());
+    const [parentText, btnText] = raw.split('>>').map((s) => normalizeCjkSpaces(s));
     if (parentText) {
       const containers = Array.from(doc.querySelectorAll('dialog, section, article, tr, li, div, form'))
         .filter((el) => isVisible(el) && getLabelText(el).includes(parentText))
@@ -150,11 +163,12 @@ function queryParentTextButton(doc, raw, exactOnly = false) {
   }
 
   // Syntax B: "文本" -> find inner text element and climb to its parent button
+  const target = normalizeCjkSpaces(raw);
   const allEls = Array.from(doc.querySelectorAll('*'))
     .filter((el) => {
       if (!isVisible(el)) return false;
       const t = getLabelText(el);
-      return exactOnly ? t === raw : t.includes(raw);
+      return exactOnly ? t === target : t.includes(target);
     })
     .sort((a, b) => getLabelText(a).length - getLabelText(b).length);
 
@@ -320,22 +334,63 @@ function fillElement(el, value) {
   el.blur?.();
 }
 
-function selectOption(el, targetValue) {
+async function selectOption(el, targetValue) {
   const win = el.ownerDocument?.defaultView || window;
-  if (!(el instanceof win.HTMLSelectElement)) {
-    throw new Error('目标元素不是 <select> 下拉框');
+  const doc = el.ownerDocument || document;
+  const target = normalizeCjkSpaces(targetValue);
+
+  if (el instanceof win.HTMLSelectElement) {
+    const opts = Array.from(el.options);
+    const matched =
+      opts.find((o) => o.value === targetValue) ||
+      opts.find((o) => normalizeCjkSpaces(o.textContent) === target) ||
+      opts.find((o) => normalizeCjkSpaces(o.textContent).includes(target));
+    if (!matched) {
+      throw new Error(`未找到匹配选项：${targetValue}`);
+    }
+    setNativeValue(el, matched.value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return;
   }
-  const opts = Array.from(el.options);
-  const matched =
-    opts.find((o) => o.value === targetValue) ||
-    opts.find((o) => o.textContent.trim() === targetValue) ||
-    opts.find((o) => o.textContent.trim().includes(targetValue));
-  if (!matched) {
-    throw new Error(`未找到匹配选项：${targetValue}`);
+
+  // Support custom dropdowns (Element Plus / ElementUI / Ant Design / Arco / Naive UI / ARIA combobox)
+  const isAntSelect = Boolean(el.closest('.ant-select'));
+  const trigger =
+    el.closest('.el-select__wrapper, .el-select, .ant-select-selector, .ant-select, .arco-select, [role="combobox"]') ||
+    el;
+  trigger.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+  if (isAntSelect) {
+    // Ant Design (rc-select) toggles on mousedown; firing click right after would close it
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+  } else {
+    trigger.click();
   }
-  setNativeValue(el, matched.value);
-  el.dispatchEvent(new Event('input', { bubbles: true }));
-  el.dispatchEvent(new Event('change', { bubbles: true }));
+
+  const findVisibleOption = () => {
+    for (const q of [SPECIFIC_OPTION_QUERY, GENERIC_OPTION_QUERY]) {
+      const items = Array.from(doc.querySelectorAll(q)).filter(
+        (o) => isVisible(o) && !o.closest('.ant-select-dropdown-hidden')
+      );
+      const found =
+        items.find((o) => getLabelText(o) === target) ||
+        items.find((o) => getLabelText(o).includes(target));
+      if (found) return found;
+    }
+    return null;
+  };
+
+  let opt = null;
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    opt = findVisibleOption();
+    if (opt) break;
+    await sleep(80);
+  }
+  if (!opt) {
+    throw new Error(`未找到自定义下拉选项：${targetValue}`);
+  }
+  opt.click();
 }
 
 function setChecked(el, desired) {
@@ -349,6 +404,11 @@ function setChecked(el, desired) {
         el.dispatchEvent(new Event('change', { bubbles: true }));
       }
     }
+    return;
+  }
+  const inner = el.querySelector?.('input[type="checkbox"], input[type="radio"]');
+  if (inner) {
+    if (inner.checked !== desired) el.click();
     return;
   }
   el.click();
@@ -421,7 +481,7 @@ async function runStepOnce(step, variables) {
       setChecked(el, Boolean(step.checked));
       break;
     case ActionType.SELECT:
-      selectOption(el, val);
+      await selectOption(el, val);
       break;
     case ActionType.CLICK:
       el.scrollIntoView?.({ block: 'center', behavior: 'instant' });

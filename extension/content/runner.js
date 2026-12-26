@@ -391,7 +391,12 @@
   // src/content/dom-actions.js
   var CLICKABLE_QUERY = 'button, a, input[type="submit"], input[type="button"], [role="button"], .ant-btn, .el-button, label, [role="option"], [role="menuitem"]';
   var BUTTON_ONLY_QUERY = 'button, a, input[type="submit"], input[type="button"], [role="button"], .ant-btn, .el-button';
-  var FORM_CONTROL_QUERY = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"]';
+  var FORM_CONTROL_QUERY = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"], .el-select__wrapper, .ant-select-selector, [role="combobox"]';
+  var SPECIFIC_OPTION_QUERY = ".el-select-dropdown__item, .ant-select-item-option, .arco-select-option, .n-base-select-option";
+  var GENERIC_OPTION_QUERY = '[role="option"], .dropdown-item';
+  function normalizeCjkSpaces(str) {
+    return String(str || "").replace(/\s+/g, " ").trim().replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1");
+  }
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
@@ -420,7 +425,8 @@
     return out;
   }
   function getLabelText(el) {
-    return (el.textContent || el.value || el.getAttribute?.("aria-label") || "").replace(/\s+/g, " ").trim();
+    const raw = (el.textContent || el.value || el.getAttribute?.("aria-label") || "").replace(/\s+/g, " ").trim();
+    return normalizeCjkSpaces(raw);
   }
   function queryByPlaceholder(doc, keyword, exactOnly = false) {
     const lower = keyword.toLowerCase();
@@ -471,15 +477,16 @@
     return null;
   }
   function queryByButtonText(doc, keyword, exactOnly) {
+    const target = normalizeCjkSpaces(keyword);
     const candidates = Array.from(doc.querySelectorAll(CLICKABLE_QUERY)).filter(isVisible);
-    const exact = candidates.find((el) => getLabelText(el) === keyword);
+    const exact = candidates.find((el) => getLabelText(el) === target);
     if (exact) return exact;
     if (exactOnly) return null;
-    return candidates.find((el) => getLabelText(el).includes(keyword)) || null;
+    return candidates.find((el) => getLabelText(el).includes(target)) || null;
   }
   function queryParentTextButton(doc, raw, exactOnly = false) {
     if (raw.includes(">>")) {
-      const [parentText, btnText] = raw.split(">>").map((s) => s.trim());
+      const [parentText, btnText] = raw.split(">>").map((s) => normalizeCjkSpaces(s));
       if (parentText) {
         const containers = Array.from(doc.querySelectorAll("dialog, section, article, tr, li, div, form")).filter((el) => isVisible(el) && getLabelText(el).includes(parentText)).sort((a, b) => getLabelText(a).length - getLabelText(b).length);
         for (const box of containers) {
@@ -495,10 +502,11 @@
       }
       return null;
     }
+    const target = normalizeCjkSpaces(raw);
     const allEls = Array.from(doc.querySelectorAll("*")).filter((el) => {
       if (!isVisible(el)) return false;
       const t = getLabelText(el);
-      return exactOnly ? t === raw : t.includes(raw);
+      return exactOnly ? t === target : t.includes(target);
     }).sort((a, b) => getLabelText(a).length - getLabelText(b).length);
     for (const el of allEls) {
       const parentBtn = el.closest(BUTTON_ONLY_QUERY);
@@ -641,19 +649,50 @@
     el.dispatchEvent(new Event("change", { bubbles: true }));
     el.blur?.();
   }
-  function selectOption(el, targetValue) {
+  async function selectOption(el, targetValue) {
     const win = el.ownerDocument?.defaultView || window;
-    if (!(el instanceof win.HTMLSelectElement)) {
-      throw new Error("\u76EE\u6807\u5143\u7D20\u4E0D\u662F <select> \u4E0B\u62C9\u6846");
+    const doc = el.ownerDocument || document;
+    const target = normalizeCjkSpaces(targetValue);
+    if (el instanceof win.HTMLSelectElement) {
+      const opts = Array.from(el.options);
+      const matched = opts.find((o) => o.value === targetValue) || opts.find((o) => normalizeCjkSpaces(o.textContent) === target) || opts.find((o) => normalizeCjkSpaces(o.textContent).includes(target));
+      if (!matched) {
+        throw new Error(`\u672A\u627E\u5230\u5339\u914D\u9009\u9879\uFF1A${targetValue}`);
+      }
+      setNativeValue(el, matched.value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      return;
     }
-    const opts = Array.from(el.options);
-    const matched = opts.find((o) => o.value === targetValue) || opts.find((o) => o.textContent.trim() === targetValue) || opts.find((o) => o.textContent.trim().includes(targetValue));
-    if (!matched) {
-      throw new Error(`\u672A\u627E\u5230\u5339\u914D\u9009\u9879\uFF1A${targetValue}`);
+    const isAntSelect = Boolean(el.closest(".ant-select"));
+    const trigger = el.closest('.el-select__wrapper, .el-select, .ant-select-selector, .ant-select, .arco-select, [role="combobox"]') || el;
+    trigger.scrollIntoView?.({ block: "center", behavior: "instant" });
+    if (isAntSelect) {
+      trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    } else {
+      trigger.click();
     }
-    setNativeValue(el, matched.value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+    const findVisibleOption = () => {
+      for (const q of [SPECIFIC_OPTION_QUERY, GENERIC_OPTION_QUERY]) {
+        const items = Array.from(doc.querySelectorAll(q)).filter(
+          (o) => isVisible(o) && !o.closest(".ant-select-dropdown-hidden")
+        );
+        const found = items.find((o) => getLabelText(o) === target) || items.find((o) => getLabelText(o).includes(target));
+        if (found) return found;
+      }
+      return null;
+    };
+    let opt = null;
+    const deadline = Date.now() + 2e3;
+    while (Date.now() < deadline) {
+      opt = findVisibleOption();
+      if (opt) break;
+      await sleep(80);
+    }
+    if (!opt) {
+      throw new Error(`\u672A\u627E\u5230\u81EA\u5B9A\u4E49\u4E0B\u62C9\u9009\u9879\uFF1A${targetValue}`);
+    }
+    opt.click();
   }
   function setChecked(el, desired) {
     const win = el.ownerDocument?.defaultView || window;
@@ -666,6 +705,11 @@
           el.dispatchEvent(new Event("change", { bubbles: true }));
         }
       }
+      return;
+    }
+    const inner = el.querySelector?.('input[type="checkbox"], input[type="radio"]');
+    if (inner) {
+      if (inner.checked !== desired) el.click();
       return;
     }
     el.click();
@@ -729,7 +773,7 @@
         setChecked(el, Boolean(step.checked));
         break;
       case ActionType.SELECT:
-        selectOption(el, val);
+        await selectOption(el, val);
         break;
       case ActionType.CLICK:
         el.scrollIntoView?.({ block: "center", behavior: "instant" });
