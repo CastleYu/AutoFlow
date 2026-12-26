@@ -308,6 +308,7 @@ html, body {
   align-items: center;
   gap: 10px;
 }
+.tester-drawer[hidden] { display: none; }
 
 .tester-badge {
   white-space: nowrap;
@@ -334,7 +335,7 @@ html, body {
 
 .step-main {
   display: grid;
-  grid-template-columns: 26px 112px 158px minmax(0, 1.15fr) minmax(0, 0.9fr) auto;
+  grid-template-columns: 26px 104px 186px minmax(0, 1.1fr) minmax(0, 0.85fr) auto;
   gap: 8px;
   align-items: center;
   padding: 8px 10px;
@@ -440,19 +441,18 @@ html, body {
   color: var(--ink-2);
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 6px;
   list-style: none;
 }
 .advanced-drawer summary::-webkit-details-marker { display: none; }
 .advanced-drawer summary::before {
   content: "▸";
-  margin-right: 8px;
   color: var(--muted);
   display: inline-block;
   transition: transform 120ms ease;
 }
 .advanced-drawer[open] summary::before { transform: rotate(90deg); }
-.summary-meta { font-size: 12px; font-weight: 500; color: var(--muted); }
+.summary-meta { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--muted); }
 
 .drawer-content {
   padding: 0 20px 18px;
