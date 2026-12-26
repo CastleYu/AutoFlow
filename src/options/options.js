@@ -269,9 +269,12 @@ function renderUrlMatches() {
     const row = document.createElement('div');
     row.className = 'url-row';
 
+    const urlGroup = document.createElement('div');
+    urlGroup.className = 'url-group';
+
     const patInput = document.createElement('input');
     patInput.type = 'text';
-    patInput.className = 'mono';
+    patInput.className = 'url-input mono';
     patInput.value = m.pattern;
     patInput.placeholder = MATCH_PLACEHOLDERS[m.type] || '';
     patInput.addEventListener('input', () => {
@@ -284,6 +287,9 @@ function renderUrlMatches() {
       patInput.placeholder = MATCH_PLACEHOLDERS[val] || '';
       runUrlTester();
     });
+    typeSel.className = 'url-mode';
+
+    urlGroup.append(typeSel, patInput);
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
@@ -297,7 +303,7 @@ function renderUrlMatches() {
       runUrlTester();
     });
 
-    row.append(typeSel, patInput, delBtn);
+    row.append(urlGroup, delBtn);
     elUrlList.appendChild(row);
   });
 
@@ -403,16 +409,65 @@ function renderSteps() {
     num.className = 'step-num';
     num.textContent = String(idx + 1);
 
+    // 1. Unified Action Pill (+ inline value for wait / keypress / scroll)
+    const toneClass =
+      step.action === ActionType.INPUT
+        ? 'tone-input'
+        : step.action === ActionType.CLICK
+          ? 'tone-click'
+          : step.action === ActionType.CHECK
+            ? 'tone-check'
+            : step.action === ActionType.SELECT
+              ? 'tone-select'
+              : 'tone-util';
+
+    const actionGroup = document.createElement('div');
+    actionGroup.className = `action-group ${toneClass}`;
+
     const actionSel = createSelect(actionOpts, step.action, (val) => {
       step.action = val;
       renderSteps();
     });
+    actionSel.className = 'action-select';
+    actionGroup.appendChild(actionSel);
+
+    if (step.action === ActionType.WAIT) {
+      const waitInp = document.createElement('input');
+      waitInp.type = 'number';
+      waitInp.min = '200';
+      waitInp.step = '200';
+      waitInp.className = 'action-inline-val mono';
+      waitInp.value = String(step.waitTimeoutMs);
+      waitInp.title = '最大等待超时 (ms)';
+      waitInp.addEventListener('input', () => {
+        step.waitTimeoutMs = Math.max(200, Number(waitInp.value) || 200);
+      });
+      actionGroup.appendChild(waitInp);
+    } else if (step.action === ActionType.KEYPRESS || step.action === ActionType.SCROLL) {
+      const inlineInp = document.createElement('input');
+      inlineInp.type = 'text';
+      inlineInp.className = 'action-inline-val mono';
+      inlineInp.value = step.value;
+      inlineInp.placeholder = step.action === ActionType.KEYPRESS ? 'Enter' : 'bottom';
+      inlineInp.addEventListener('input', () => {
+        step.value = inlineInp.value;
+      });
+      actionGroup.appendChild(inlineInp);
+    }
+
+    // 2. Unified Selector Composite Control: [Mode | Target]
+    const selGroup = document.createElement('div');
+    selGroup.className = 'selector-group';
 
     const selInput = document.createElement('input');
     selInput.type = 'text';
-    selInput.className = 'mono';
+    selInput.className = 'selector-input mono';
     selInput.value = step.selector;
-    selInput.placeholder = SELECTOR_PLACEHOLDERS[step.selectorMode] || '';
+    const basePlaceholder = SELECTOR_PLACEHOLDERS[step.selectorMode] || '';
+    selInput.placeholder =
+      step.action === ActionType.WAIT || step.action === ActionType.KEYPRESS || step.action === ActionType.SCROLL
+        ? `可选目标：${basePlaceholder}`
+        : basePlaceholder;
     selInput.addEventListener('input', () => {
       step.selector = selInput.value;
     });
@@ -421,39 +476,50 @@ function renderSteps() {
       step.selectorMode = val;
       selInput.placeholder = SELECTOR_PLACEHOLDERS[val] || '';
     });
+    modeSel.className = 'selector-mode';
 
-    let valControl;
-    if (step.action === ActionType.CHECK) {
-      valControl = createSelect(
-        [
-          ['true', '勾选'],
-          ['false', '取消勾选']
-        ],
-        String(step.checked),
-        (v) => {
-          step.checked = v === 'true';
-        }
-      );
-    } else if (step.action === ActionType.CLICK || step.action === ActionType.WAIT) {
-      valControl = document.createElement('input');
-      valControl.type = 'text';
-      valControl.disabled = true;
-      valControl.placeholder = step.action === ActionType.CLICK ? '—' : `${step.waitTimeoutMs}ms`;
-    } else {
-      valControl = document.createElement('input');
-      valControl.type = 'text';
-      valControl.value = step.value;
-      valControl.placeholder =
-        step.action === ActionType.SELECT
-          ? '选项值或文本'
-          : step.action === ActionType.KEYPRESS
-            ? 'Enter / Escape'
-            : step.action === ActionType.SCROLL
-              ? 'bottom / top / 像素'
-              : '输入内容或 {{变量}}';
-      valControl.addEventListener('input', () => {
-        step.value = valControl.value;
-      });
+    selGroup.append(modeSel, selInput);
+
+    // 3. Value Slot — ONLY rendered for input / select / check (no dead box for click/wait/keypress/scroll!)
+    const needsValueSlot =
+      step.action === ActionType.INPUT ||
+      step.action === ActionType.SELECT ||
+      step.action === ActionType.CHECK;
+
+    let arrowEl = null;
+    let valSlot = null;
+    if (needsValueSlot) {
+      arrowEl = document.createElement('span');
+      arrowEl.className = 'value-arrow';
+      arrowEl.textContent = '→';
+
+      valSlot = document.createElement('div');
+      valSlot.className = 'value-slot';
+
+      if (step.action === ActionType.CHECK) {
+        valSlot.appendChild(
+          createSelect(
+            [
+              ['true', '设为勾选'],
+              ['false', '取消勾选']
+            ],
+            String(step.checked),
+            (v) => {
+              step.checked = v === 'true';
+            }
+          )
+        );
+      } else {
+        const valInput = document.createElement('input');
+        valInput.type = 'text';
+        valInput.value = step.value;
+        valInput.placeholder =
+          step.action === ActionType.SELECT ? '选项值或文本' : '输入内容或 {{变量}}';
+        valInput.addEventListener('input', () => {
+          step.value = valInput.value;
+        });
+        valSlot.appendChild(valInput);
+      }
     }
 
     const actions = document.createElement('div');
@@ -505,7 +571,11 @@ function renderSteps() {
     });
 
     actions.append(advBtn, upBtn, downBtn, delBtn);
-    main.append(num, actionSel, modeSel, selInput, valControl, actions);
+    if (needsValueSlot) {
+      main.append(num, actionGroup, selGroup, arrowEl, valSlot, actions);
+    } else {
+      main.append(num, actionGroup, selGroup, actions);
+    }
 
     // On-demand advanced drawer for this step
     const adv = document.createElement('div');

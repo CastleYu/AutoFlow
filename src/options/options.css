@@ -285,20 +285,60 @@ html, body {
 .block-head h3 { margin: 0; font-size: 14px; font-weight: 700; color: var(--ink); }
 .block-ops { display: flex; align-items: center; gap: 10px; }
 
-/* URL ROWS */
+/* URL ROWS (UNIFIED COMPOSITE INPUT) */
 .url-list { display: flex; flex-direction: column; gap: 8px; }
 
 .url-row {
-  display: grid;
-  grid-template-columns: 132px minmax(0, 1fr) auto;
-  gap: 8px;
+  display: flex;
   align-items: center;
-  padding: 4px;
+  gap: 8px;
+  padding: 2px;
   border-radius: 8px;
   transition: background 120ms ease;
 }
 
-.url-row.hit { background: #F0FDF4; }
+.url-row.hit .url-group { border-color: #86EFAC; background: #F0FDF4; }
+
+.url-group {
+  flex: 1;
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.url-group:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px #DBEAFE;
+}
+
+.url-mode {
+  width: 126px !important;
+  flex-shrink: 0;
+  border: 0 !important;
+  border-right: 1px solid var(--border) !important;
+  border-radius: 0 !important;
+  background: var(--bg) !important;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 8px;
+  cursor: pointer;
+  outline: none !important;
+}
+
+.url-input {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  outline: none !important;
+}
 
 .tester-drawer {
   margin-top: 12px;
@@ -322,23 +362,22 @@ html, body {
 .tester-badge.hit { background: var(--success-bg); color: var(--success); }
 .tester-badge.miss { background: var(--danger-bg); color: var(--danger); }
 
-/* SINGLE-LINE SCANNABLE STEP ROWS */
+/* SINGLE-LINE SCANNABLE STEP ROWS (UNIFIED COMPOSITE CONTROLS) */
 .steps-list { display: flex; flex-direction: column; gap: 8px; }
 
 .step-row-wrap {
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--surface);
-  transition: border-color 120ms ease;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 .step-row-wrap:hover { border-color: var(--border-hover); }
 
 .step-main {
-  display: grid;
-  grid-template-columns: 26px 104px 186px minmax(0, 1.1fr) minmax(0, 0.85fr) auto;
-  gap: 8px;
+  display: flex;
   align-items: center;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 7px 10px;
 }
 
 .step-num {
@@ -352,12 +391,134 @@ html, body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Unified Action (+ inline param for wait/keypress/scroll) */
+.action-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--surface);
+}
+.action-group:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px #DBEAFE;
+}
+
+.action-select {
+  width: auto;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 5px 8px 5px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.action-group.tone-input { border-color: #BFDBFE; background: #EFF6FF; }
+.action-group.tone-input .action-select { background: #EFF6FF; color: #1D4ED8; }
+
+.action-group.tone-click { border-color: #DDD6FE; background: #F5F3FF; }
+.action-group.tone-click .action-select { background: #F5F3FF; color: #6D28D9; }
+
+.action-group.tone-check { border-color: #A7F3D0; background: #ECFDF5; }
+.action-group.tone-check .action-select { background: #ECFDF5; color: #047857; }
+
+.action-group.tone-select { border-color: #FDE68A; background: #FFFBEB; }
+.action-group.tone-select .action-select { background: #FFFBEB; color: #B45309; }
+
+.action-group.tone-util { border-color: #CBD5E1; background: #F1F5F9; }
+.action-group.tone-util .action-select { background: #F1F5F9; color: #334155; }
+
+.action-inline-val {
+  width: 82px !important;
+  border: 0 !important;
+  border-left: 1px solid rgba(15, 23, 42, 0.12) !important;
+  border-radius: 0 !important;
+  background: #FFFFFF !important;
+  padding: 5px 8px !important;
+  font-size: 12.5px;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Unified Selector Composite Input: [Mode Select | Target Input] */
+.selector-group {
+  flex: 1.25;
+  min-width: 240px;
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.selector-group:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px #DBEAFE;
+}
+
+.selector-mode {
+  width: auto;
+  max-width: 174px;
+  flex-shrink: 0;
+  border: 0 !important;
+  border-right: 1px solid var(--border) !important;
+  border-radius: 0 !important;
+  background: var(--bg) !important;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 8px;
+  cursor: pointer;
+  outline: none !important;
+}
+
+.selector-input {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  outline: none !important;
+}
+
+/* Value slot (only rendered for input / select / check) */
+.value-arrow {
+  color: #94A3B8;
+  font-size: 12px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.value-slot {
+  flex: 0.85;
+  min-width: 140px;
+  display: flex;
+  align-items: center;
+}
+
+.value-slot input,
+.value-slot select {
+  padding: 5px 10px;
+  font-size: 12.5px;
+  border-radius: 7px;
 }
 
 .step-actions {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .icon-btn {
@@ -612,6 +773,7 @@ input:focus, select:focus, textarea:focus {
   .cond-line {
     grid-template-columns: 1fr;
   }
-  .step-main { grid-template-columns: 26px 1fr 1fr; }
+  .step-main { flex-wrap: wrap; }
+  .selector-group, .value-slot { flex: 1 1 100%; }
   .span-3 { grid-column: span 1; }
 }

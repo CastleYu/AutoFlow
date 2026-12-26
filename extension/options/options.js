@@ -742,9 +742,11 @@ function renderUrlMatches() {
   draftRule.urlMatches.forEach((m, idx) => {
     const row = document.createElement("div");
     row.className = "url-row";
+    const urlGroup = document.createElement("div");
+    urlGroup.className = "url-group";
     const patInput = document.createElement("input");
     patInput.type = "text";
-    patInput.className = "mono";
+    patInput.className = "url-input mono";
     patInput.value = m.pattern;
     patInput.placeholder = MATCH_PLACEHOLDERS[m.type] || "";
     patInput.addEventListener("input", () => {
@@ -756,6 +758,8 @@ function renderUrlMatches() {
       patInput.placeholder = MATCH_PLACEHOLDERS[val] || "";
       runUrlTester();
     });
+    typeSel.className = "url-mode";
+    urlGroup.append(typeSel, patInput);
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "icon-btn del";
@@ -767,7 +771,7 @@ function renderUrlMatches() {
       renderUrlMatches();
       runUrlTester();
     });
-    row.append(typeSel, patInput, delBtn);
+    row.append(urlGroup, delBtn);
     elUrlList.appendChild(row);
   });
   runUrlTester();
@@ -858,15 +862,46 @@ function renderSteps() {
     const num = document.createElement("span");
     num.className = "step-num";
     num.textContent = String(idx + 1);
+    const toneClass = step.action === ActionType.INPUT ? "tone-input" : step.action === ActionType.CLICK ? "tone-click" : step.action === ActionType.CHECK ? "tone-check" : step.action === ActionType.SELECT ? "tone-select" : "tone-util";
+    const actionGroup = document.createElement("div");
+    actionGroup.className = `action-group ${toneClass}`;
     const actionSel = createSelect(actionOpts, step.action, (val) => {
       step.action = val;
       renderSteps();
     });
+    actionSel.className = "action-select";
+    actionGroup.appendChild(actionSel);
+    if (step.action === ActionType.WAIT) {
+      const waitInp = document.createElement("input");
+      waitInp.type = "number";
+      waitInp.min = "200";
+      waitInp.step = "200";
+      waitInp.className = "action-inline-val mono";
+      waitInp.value = String(step.waitTimeoutMs);
+      waitInp.title = "\u6700\u5927\u7B49\u5F85\u8D85\u65F6 (ms)";
+      waitInp.addEventListener("input", () => {
+        step.waitTimeoutMs = Math.max(200, Number(waitInp.value) || 200);
+      });
+      actionGroup.appendChild(waitInp);
+    } else if (step.action === ActionType.KEYPRESS || step.action === ActionType.SCROLL) {
+      const inlineInp = document.createElement("input");
+      inlineInp.type = "text";
+      inlineInp.className = "action-inline-val mono";
+      inlineInp.value = step.value;
+      inlineInp.placeholder = step.action === ActionType.KEYPRESS ? "Enter" : "bottom";
+      inlineInp.addEventListener("input", () => {
+        step.value = inlineInp.value;
+      });
+      actionGroup.appendChild(inlineInp);
+    }
+    const selGroup = document.createElement("div");
+    selGroup.className = "selector-group";
     const selInput = document.createElement("input");
     selInput.type = "text";
-    selInput.className = "mono";
+    selInput.className = "selector-input mono";
     selInput.value = step.selector;
-    selInput.placeholder = SELECTOR_PLACEHOLDERS[step.selectorMode] || "";
+    const basePlaceholder = SELECTOR_PLACEHOLDERS[step.selectorMode] || "";
+    selInput.placeholder = step.action === ActionType.WAIT || step.action === ActionType.KEYPRESS || step.action === ActionType.SCROLL ? `\u53EF\u9009\u76EE\u6807\uFF1A${basePlaceholder}` : basePlaceholder;
     selInput.addEventListener("input", () => {
       step.selector = selInput.value;
     });
@@ -874,31 +909,40 @@ function renderSteps() {
       step.selectorMode = val;
       selInput.placeholder = SELECTOR_PLACEHOLDERS[val] || "";
     });
-    let valControl;
-    if (step.action === ActionType.CHECK) {
-      valControl = createSelect(
-        [
-          ["true", "\u52FE\u9009"],
-          ["false", "\u53D6\u6D88\u52FE\u9009"]
-        ],
-        String(step.checked),
-        (v) => {
-          step.checked = v === "true";
-        }
-      );
-    } else if (step.action === ActionType.CLICK || step.action === ActionType.WAIT) {
-      valControl = document.createElement("input");
-      valControl.type = "text";
-      valControl.disabled = true;
-      valControl.placeholder = step.action === ActionType.CLICK ? "\u2014" : `${step.waitTimeoutMs}ms`;
-    } else {
-      valControl = document.createElement("input");
-      valControl.type = "text";
-      valControl.value = step.value;
-      valControl.placeholder = step.action === ActionType.SELECT ? "\u9009\u9879\u503C\u6216\u6587\u672C" : step.action === ActionType.KEYPRESS ? "Enter / Escape" : step.action === ActionType.SCROLL ? "bottom / top / \u50CF\u7D20" : "\u8F93\u5165\u5185\u5BB9\u6216 {{\u53D8\u91CF}}";
-      valControl.addEventListener("input", () => {
-        step.value = valControl.value;
-      });
+    modeSel.className = "selector-mode";
+    selGroup.append(modeSel, selInput);
+    const needsValueSlot = step.action === ActionType.INPUT || step.action === ActionType.SELECT || step.action === ActionType.CHECK;
+    let arrowEl = null;
+    let valSlot = null;
+    if (needsValueSlot) {
+      arrowEl = document.createElement("span");
+      arrowEl.className = "value-arrow";
+      arrowEl.textContent = "\u2192";
+      valSlot = document.createElement("div");
+      valSlot.className = "value-slot";
+      if (step.action === ActionType.CHECK) {
+        valSlot.appendChild(
+          createSelect(
+            [
+              ["true", "\u8BBE\u4E3A\u52FE\u9009"],
+              ["false", "\u53D6\u6D88\u52FE\u9009"]
+            ],
+            String(step.checked),
+            (v) => {
+              step.checked = v === "true";
+            }
+          )
+        );
+      } else {
+        const valInput = document.createElement("input");
+        valInput.type = "text";
+        valInput.value = step.value;
+        valInput.placeholder = step.action === ActionType.SELECT ? "\u9009\u9879\u503C\u6216\u6587\u672C" : "\u8F93\u5165\u5185\u5BB9\u6216 {{\u53D8\u91CF}}";
+        valInput.addEventListener("input", () => {
+          step.value = valInput.value;
+        });
+        valSlot.appendChild(valInput);
+      }
     }
     const actions = document.createElement("div");
     actions.className = "step-actions";
@@ -944,7 +988,11 @@ function renderSteps() {
       renderSteps();
     });
     actions.append(advBtn, upBtn, downBtn, delBtn);
-    main.append(num, actionSel, modeSel, selInput, valControl, actions);
+    if (needsValueSlot) {
+      main.append(num, actionGroup, selGroup, arrowEl, valSlot, actions);
+    } else {
+      main.append(num, actionGroup, selGroup, actions);
+    }
     const adv = document.createElement("div");
     adv.className = "step-adv";
     adv.hidden = !isOpen;
