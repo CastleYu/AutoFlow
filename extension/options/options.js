@@ -529,11 +529,242 @@ var Store = class _Store {
   }
 };
 
+// src/options/icons.js
+var SVG_NS = "http://www.w3.org/2000/svg";
+var PATHS = {
+  plus: "M12 5v14M5 12h14",
+  layers: "M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5",
+  copy: "M9 9h11v11H9zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1",
+  trash: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6",
+  save: "M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2zM17 21v-8H7v8M7 3v5h8",
+  grip: "M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",
+  sliders: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4",
+  eye: "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  eyeOff: "M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22",
+  lock: "M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5z",
+  unlock: "M7 11V7a5 5 0 0 1 9.9-1M5 11h14v10H5z",
+  globe: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z",
+  flask: "M9 3h6M10 3v6.5L4.5 19a2 2 0 0 0 1.7 3h11.6a2 2 0 0 0 1.7-3L14 9.5V3",
+  x: "M18 6L6 18M6 6l12 12",
+  chevronDown: "M6 9l6 6 6-6",
+  check: "M20 6L9 17l-5-5",
+  edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z",
+  click: "M9 3l12 7-5 2-2 5-5-14zM14 14l5 5",
+  checkBox: "M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11",
+  list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
+  keyboard: "M2 6h20v12H2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8",
+  scroll: "M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4",
+  clock: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 6v6l4 2",
+  crosshair: "M12 2v4M12 18v4M2 12h4M18 12h4M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12z",
+  code: "M16 18l6-6-6-6M8 6l-6 6 6 6",
+  tag: "M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82zM7 7h.01",
+  sparkles: "M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z",
+  refresh: "M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0 1 14.8-3.4L23 10M1 14l4.7 4.4A9 9 0 0 0 20.5 15",
+  download: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3",
+  upload: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"
+};
+function icon(name, size = 14, strokeWidth = 1.9) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", String(strokeWidth));
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("af-ico");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", PATHS[name] || PATHS.code);
+  svg.appendChild(path);
+  return svg;
+}
+
+// src/options/ui-kit.js
+var activeMenu = null;
+var activeTrigger = null;
+function closeDropdown() {
+  if (activeMenu) {
+    activeMenu.remove();
+    activeMenu = null;
+  }
+  if (activeTrigger) {
+    activeTrigger.classList.remove("open");
+    activeTrigger.setAttribute("aria-expanded", "false");
+    activeTrigger = null;
+  }
+}
+document.addEventListener("pointerdown", (e) => {
+  if (!activeMenu) return;
+  if (activeMenu.contains(e.target) || activeTrigger?.contains(e.target)) return;
+  closeDropdown();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && activeMenu) closeDropdown();
+});
+window.addEventListener("resize", closeDropdown);
+window.addEventListener("scroll", closeDropdown, true);
+function createCustomSelect({ items, value, onChange, className = "", tip = "" }) {
+  let current = value;
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = `cs-trigger ${className}`.trim();
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-expanded", "false");
+  if (tip) trigger.dataset.tip = tip;
+  const renderTrigger = () => {
+    const found = items.find((it) => it.value === current) || items[0];
+    trigger.textContent = "";
+    if (found?.icon) {
+      trigger.appendChild(icon(found.icon, 13, 2));
+    }
+    const labelSpan = document.createElement("span");
+    labelSpan.className = "cs-label";
+    labelSpan.textContent = found?.label ?? "";
+    const caret = icon("chevronDown", 12, 2.1);
+    caret.classList.add("cs-caret");
+    trigger.append(labelSpan, caret);
+  };
+  renderTrigger();
+  trigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (activeTrigger === trigger) {
+      closeDropdown();
+      return;
+    }
+    closeDropdown();
+    const menu = document.createElement("div");
+    menu.className = "cs-menu";
+    menu.setAttribute("role", "listbox");
+    let lastGroup = null;
+    for (const item of items) {
+      if (item.group && item.group !== lastGroup) {
+        lastGroup = item.group;
+        const header = document.createElement("div");
+        header.className = "cs-group-title";
+        header.textContent = item.group;
+        menu.appendChild(header);
+      }
+      const opt = document.createElement("button");
+      opt.type = "button";
+      opt.className = `cs-option ${item.value === current ? "selected" : ""}`;
+      opt.setAttribute("role", "option");
+      opt.setAttribute("aria-selected", String(item.value === current));
+      const left = document.createElement("span");
+      left.className = "cs-opt-icon";
+      if (item.icon) left.appendChild(icon(item.icon, 14, 2));
+      const body = document.createElement("span");
+      body.className = "cs-opt-body";
+      const t = document.createElement("span");
+      t.className = "cs-opt-title";
+      t.textContent = item.label;
+      body.appendChild(t);
+      if (item.desc) {
+        const d = document.createElement("span");
+        d.className = "cs-opt-desc";
+        d.textContent = item.desc;
+        body.appendChild(d);
+      }
+      const checkWrap = document.createElement("span");
+      checkWrap.className = "cs-opt-check";
+      if (item.value === current) checkWrap.appendChild(icon("check", 13, 2.4));
+      opt.append(left, body, checkWrap);
+      opt.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const prev = current;
+        current = item.value;
+        renderTrigger();
+        closeDropdown();
+        if (prev !== current) onChange(current);
+      });
+      menu.appendChild(opt);
+    }
+    document.body.appendChild(menu);
+    const rect = trigger.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < Math.min(menuRect.height, 260) && rect.top > spaceBelow;
+    const leftPos = Math.min(Math.max(8, rect.left), window.innerWidth - menuRect.width - 8);
+    const topPos = openUp ? Math.max(8, rect.top - menuRect.height - 4) : Math.min(window.innerHeight - menuRect.height - 8, rect.bottom + 4);
+    menu.style.left = `${leftPos}px`;
+    menu.style.top = `${topPos}px`;
+    menu.style.minWidth = `${Math.max(rect.width, 178)}px`;
+    menu.classList.add(openUp ? "open-up" : "open-down");
+    trigger.classList.add("open");
+    trigger.setAttribute("aria-expanded", "true");
+    activeMenu = menu;
+    activeTrigger = trigger;
+  });
+  trigger.setValue = (v) => {
+    current = v;
+    renderTrigger();
+  };
+  return trigger;
+}
+function initTooltipEngine() {
+  const tipEl = document.createElement("div");
+  tipEl.className = "af-tooltip";
+  tipEl.setAttribute("role", "tooltip");
+  tipEl.hidden = true;
+  document.body.appendChild(tipEl);
+  let showTimer = null;
+  let currentTarget = null;
+  const hide = () => {
+    clearTimeout(showTimer);
+    currentTarget = null;
+    tipEl.classList.remove("visible");
+    tipEl.hidden = true;
+  };
+  const position = (el) => {
+    const rect = el.getBoundingClientRect();
+    tipEl.hidden = false;
+    const tr = tipEl.getBoundingClientRect();
+    const gap = 7;
+    let top = rect.top - tr.height - gap;
+    let placement = "top";
+    if (top < 8) {
+      top = rect.bottom + gap;
+      placement = "bottom";
+    }
+    let left = rect.left + rect.width / 2 - tr.width / 2;
+    left = Math.min(Math.max(8, left), window.innerWidth - tr.width - 8);
+    tipEl.style.left = `${left}px`;
+    tipEl.style.top = `${top}px`;
+    tipEl.dataset.placement = placement;
+    requestAnimationFrame(() => tipEl.classList.add("visible"));
+  };
+  document.addEventListener("pointerover", (e) => {
+    const el = e.target instanceof Element ? e.target.closest("[data-tip]") : null;
+    if (!el || !el.dataset.tip) {
+      if (currentTarget) hide();
+      return;
+    }
+    if (el === currentTarget) return;
+    clearTimeout(showTimer);
+    currentTarget = el;
+    tipEl.textContent = el.dataset.tip;
+    showTimer = setTimeout(() => {
+      if (currentTarget === el && document.contains(el)) {
+        position(el);
+      }
+    }, 140);
+  });
+  document.addEventListener("pointerout", (e) => {
+    if (!currentTarget) return;
+    const next = e.relatedTarget instanceof Element ? e.relatedTarget.closest("[data-tip]") : null;
+    if (next !== currentTarget) hide();
+  });
+  document.addEventListener("pointerdown", hide, true);
+  window.addEventListener("scroll", hide, true);
+}
+
 // src/options/options.js
 var rules = [];
 var selectedId = null;
 var draftRule = null;
 var lastPick = null;
+var triggerSelectWidget = null;
 var expandedSteps = /* @__PURE__ */ new Set();
 var elCards = document.getElementById("rule-cards");
 var elStats = document.getElementById("header-stats");
@@ -555,13 +786,50 @@ var elTesterInput = document.getElementById("url-tester-input");
 var elTesterResult = document.getElementById("url-tester-result");
 var elTemplateDialog = document.getElementById("template-dialog");
 var elDeleteDialog = document.getElementById("delete-dialog");
-var MATCH_TYPE_OPTIONS = [
-  [MatchType.IP, "IP / \u7F51\u6BB5"],
-  [MatchType.WILDCARD, "\u901A\u914D\u7B26 (*)"],
-  [MatchType.KEYWORD, "\u5173\u952E\u5B57 (&&)"],
-  [MatchType.REGEX, "\u6B63\u5219\u8868\u8FBE\u5F0F"],
-  [MatchType.PREFIX, "\u524D\u7F00"],
-  [MatchType.EXACT, "\u7CBE\u786E"]
+var MATCH_TYPE_ITEMS = [
+  { value: MatchType.IP, label: "IP / \u7F51\u6BB5", desc: "\u5982 192.168.3.0/24:8080 \u6216 192.168.3.*", icon: "globe" },
+  { value: MatchType.WILDCARD, label: "\u901A\u914D\u7B26 (*)", desc: "\u7528 * \u5339\u914D\u4EFB\u610F\u5B57\u7B26\uFF0C\u5982 http://192.168.*/*", icon: "sparkles" },
+  { value: MatchType.KEYWORD, label: "\u5173\u952E\u5B57", desc: "\u7F51\u5740\u5305\u542B\u5173\u952E\u5B57\u5373\u547D\u4E2D\uFF0C\u591A\u8BCD\u7528 && \u8FDE\u63A5", icon: "tag" },
+  { value: MatchType.REGEX, label: "\u6B63\u5219\u8868\u8FBE\u5F0F", desc: "\u9AD8\u7EA7\u6B63\u5219\u5339\u914D\u5B8C\u6574 URL", icon: "code" },
+  { value: MatchType.PREFIX, label: "\u524D\u7F00\u5339\u914D", desc: "\u7F51\u5740\u4EE5\u6307\u5B9A\u8DEF\u5F84\u5F00\u5934\u5373\u547D\u4E2D", icon: "list" },
+  { value: MatchType.EXACT, label: "\u7CBE\u786E\u5339\u914D", desc: "\u7F51\u5740\u5FC5\u987B\u5B8C\u5168\u4E00\u81F4", icon: "check" }
+];
+var SELECTOR_ITEMS = [
+  { value: SelectorMode.PLACEHOLDER, group: "\u8BED\u4E49\u5B9A\u4F4D\uFF08\u63A8\u8350\uFF0C\u65E0\u9700\u61C2\u4EE3\u7801\uFF09", label: "Placeholder", desc: "\u6309\u8F93\u5165\u6846\u63D0\u793A\u6587\u5B57\u91CC\u7684\u5173\u952E\u5B57\u5B9A\u4F4D\uFF0C\u5982\u201C\u5BC6\u7801\u201D", icon: "edit" },
+  { value: SelectorMode.LABEL_AFTER, group: "\u8BED\u4E49\u5B9A\u4F4D\uFF08\u63A8\u8350\uFF0C\u65E0\u9700\u61C2\u4EE3\u7801\uFF09", label: "Label \u540E\u8F93\u5165\u6846", desc: "\u627E\u8DDF\u5728\u67D0\u4E2A\u6807\u9898/\u6807\u7B7E\u540E\u9762\u7684\u8F93\u5165\u6846\u6216\u4E0B\u62C9\u6846", icon: "tag" },
+  { value: SelectorMode.TEXT_EXACT, group: "\u8BED\u4E49\u5B9A\u4F4D\uFF08\u63A8\u8350\uFF0C\u65E0\u9700\u61C2\u4EE3\u7801\uFF09", label: "\u6309\u94AE\u6587\u672C\u7B49\u4E8E", desc: "\u7CBE\u786E\u5339\u914D\u6309\u94AE\u4E0A\u7684\u5B8C\u6574\u6587\u5B57\uFF0C\u5982\u201C\u767B\u5F55\u201D", icon: "click" },
+  { value: SelectorMode.TEXT_CONTAINS, group: "\u8BED\u4E49\u5B9A\u4F4D\uFF08\u63A8\u8350\uFF0C\u65E0\u9700\u61C2\u4EE3\u7801\uFF09", label: "\u6309\u94AE\u6587\u672C\u5305\u542B", desc: "\u6A21\u7CCA\u5339\u914D\u6309\u94AE\u6587\u5B57\uFF0C\u5982\u5305\u542B\u201C\u786E\u8BA4\u201D", icon: "click" },
+  { value: SelectorMode.PARENT_TEXT_BUTTON, group: "\u8BED\u4E49\u5B9A\u4F4D\uFF08\u63A8\u8350\uFF0C\u65E0\u9700\u61C2\u4EE3\u7801\uFF09", label: "\u7236\u5C42\u7EA7\u6309\u94AE", desc: "\u652F\u6301\u201C\u5BB9\u5668\u6587\u672C >> \u6309\u94AE\u6587\u672C\u201D\u5B9A\u4F4D\u5F39\u7A97/\u5361\u7247\u5185\u6309\u94AE", icon: "layers" },
+  { value: SelectorMode.CSS, group: "\u6807\u51C6\u6280\u672F\u9009\u62E9\u5668", label: "CSS \u9009\u62E9\u5668", desc: '\u5982 #username\u3001input[name="pwd"]', icon: "code" },
+  { value: SelectorMode.XPATH, group: "\u6807\u51C6\u6280\u672F\u9009\u62E9\u5668", label: "XPath \u8DEF\u5F84", desc: '\u5982 //button[contains(text(),"\u767B\u5F55")]', icon: "crosshair" }
+];
+var ACTION_ITEMS = [
+  { value: ActionType.INPUT, label: "\u8F93\u5165", desc: "\u81EA\u52A8\u5411\u8F93\u5165\u6846\u586B\u5165\u6587\u672C\u6216 {{\u53D8\u91CF}}", icon: "edit" },
+  { value: ActionType.CLICK, label: "\u70B9\u51FB", desc: "\u81EA\u52A8\u70B9\u51FB\u76EE\u6807\u6309\u94AE\u6216\u94FE\u63A5\uFF08\u65E0\u9700\u586B\u503C\uFF09", icon: "click" },
+  { value: ActionType.CHECK, label: "\u52FE\u9009", desc: "\u8BBE\u7F6E\u590D\u9009\u6846\u6216\u5355\u9009\u6846\u7684\u52FE\u9009\u72B6\u6001", icon: "checkBox" },
+  { value: ActionType.SELECT, label: "\u4E0B\u62C9", desc: "\u6309\u9009\u9879\u503C\u6216\u6587\u5B57\u81EA\u52A8\u9009\u62E9\u4E0B\u62C9\u6846", icon: "list" },
+  { value: ActionType.WAIT, label: "\u7B49\u5F85", desc: "\u7B49\u5F85\u76EE\u6807\u5143\u7D20\u51FA\u73B0\uFF08\u586B\u6700\u5927\u8D85\u65F6\u6BEB\u79D2\uFF09", icon: "clock" },
+  { value: ActionType.KEYPRESS, label: "\u6309\u952E", desc: "\u6A21\u62DF\u952E\u76D8\u6309\u952E\uFF0C\u5982 Enter \u81EA\u52A8\u63D0\u4EA4", icon: "keyboard" },
+  { value: ActionType.SCROLL, label: "\u6EDA\u52A8", desc: "\u6EDA\u52A8\u5230\u76EE\u6807\u5143\u7D20\uFF0C\u6216\u586B bottom / top", icon: "scroll" }
+];
+var TRIGGER_ITEMS = [
+  { value: TriggerMode.AUTO, label: "\u81EA\u52A8\u89E6\u53D1", desc: "\u6253\u5F00\u5339\u914D\u7F51\u5740\u540E\u81EA\u52A8\u6267\u884C", icon: "sparkles" },
+  { value: TriggerMode.MANUAL, label: "\u4EC5\u624B\u52A8", desc: "\u53EA\u5728\u6269\u5C55\u5F39\u7A97\u70B9\u51FB\u6267\u884C\u65F6\u8FD0\u884C", icon: "click" }
+];
+var ERROR_ITEMS = [
+  { value: ErrorPolicy.STOP, label: "\u5931\u8D25\u505C\u6B62", desc: "\u627E\u4E0D\u5230\u5143\u7D20\u65F6\u4E2D\u6B62\u540E\u7EED\u6B65\u9AA4\u5E76\u8BB0\u5F55\u65E5\u5FD7", icon: "x" },
+  { value: ErrorPolicy.SKIP, label: "\u5931\u8D25\u8DF3\u8FC7", desc: "\u627E\u4E0D\u5230\u5143\u7D20\u65F6\u5FFD\u7565\u6B64\u6B65\uFF0C\u7EE7\u7EED\u6267\u884C\u4E0B\u4E00\u6B65", icon: "check" },
+  { value: ErrorPolicy.RELOAD, label: "\u5237\u65B0\u91CD\u8BD5", desc: "\u5237\u65B0\u9875\u9762\u540E\u91CD\u65B0\u5C1D\u8BD5\uFF08\u6700\u591A 2 \u6B21\u9632\u6B7B\u5FAA\u73AF\uFF09", icon: "refresh" }
+];
+var CONDITION_ITEMS = [
+  { value: ConditionType.NONE, label: "\u65E0\u524D\u7F6E\u6761\u4EF6", desc: "\u6BCF\u6B21\u90FD\u76F4\u63A5\u6267\u884C\u6B64\u6B65\u9AA4" },
+  { value: ConditionType.EXISTS, label: "\u6761\u4EF6\u5143\u7D20\u53EF\u89C1", desc: "\u4EC5\u5F53\u6307\u5B9A\u5143\u7D20\u51FA\u73B0\u5728\u9875\u9762\u65F6\u6267\u884C" },
+  { value: ConditionType.NOT_EXISTS, label: "\u6761\u4EF6\u5143\u7D20\u4E0D\u5B58\u5728", desc: "\u5982\u9519\u8BEF\u63D0\u793A\u4E0D\u5B58\u5728\u65F6\u624D\u70B9\u51FB\u767B\u5F55" },
+  { value: ConditionType.VALUE_EQUALS, label: "\u5143\u7D20\u503C\u7B49\u4E8E", desc: "\u5982\u73AF\u5883\u9009\u62E9\u7B49\u4E8E staging \u65F6\u624D\u52FE\u9009\u5907\u4EFD" },
+  { value: ConditionType.VALUE_CONTAINS, label: "\u5143\u7D20\u503C\u5305\u542B", desc: "\u6761\u4EF6\u8F93\u5165\u6846/\u4E0B\u62C9\u6846\u7684\u503C\u5305\u542B\u6307\u5B9A\u6587\u672C" },
+  { value: ConditionType.CHECKED, label: "\u5DF2\u52FE\u9009", desc: "\u6307\u5B9A\u590D\u9009\u6846\u5DF2\u52FE\u9009\u65F6\u6267\u884C" },
+  { value: ConditionType.UNCHECKED, label: "\u672A\u52FE\u9009", desc: "\u6307\u5B9A\u590D\u9009\u6846\u672A\u52FE\u9009\u65F6\u6267\u884C" },
+  { value: ConditionType.TEXT_CONTAINS, label: "\u6587\u672C\u5305\u542B", desc: "\u6761\u4EF6\u5143\u7D20\u663E\u793A\u7684\u6587\u5B57\u5305\u542B\u6307\u5B9A\u5185\u5BB9" }
 ];
 var MATCH_PLACEHOLDERS = {
   [MatchType.IP]: "192.168.3.0/24:8080 \u6216 192.168.3.* \u6216 192.168.3.10-192.168.3.50",
@@ -572,10 +840,10 @@ var MATCH_PLACEHOLDERS = {
   [MatchType.EXACT]: "http://192.168.3.23:8080/login"
 };
 var SELECTOR_PLACEHOLDERS = {
-  [SelectorMode.PLACEHOLDER]: "placeholder \u5173\u952E\u5B57\uFF0C\u5982 \u8D26\u53F7 / \u5BC6\u7801",
-  [SelectorMode.LABEL_AFTER]: "Label \u6807\u9898\u6587\u672C\uFF0C\u5982 \u7533\u8BF7\u4EBA / \u53D1\u5E03\u73AF\u5883",
-  [SelectorMode.TEXT_EXACT]: "\u6309\u94AE\u5B8C\u6574\u6587\u672C\uFF0C\u5982 \u767B\u5F55",
-  [SelectorMode.TEXT_CONTAINS]: "\u6309\u94AE\u5305\u542B\u6587\u672C\uFF0C\u5982 \u786E\u8BA4 / \u63D0\u4EA4",
+  [SelectorMode.PLACEHOLDER]: "\u8F93\u5165\u6846\u63D0\u793A\u8BCD\u5173\u952E\u5B57\uFF0C\u5982 \u8D26\u53F7 / \u5BC6\u7801",
+  [SelectorMode.LABEL_AFTER]: "\u6807\u9898\u6587\u672C\uFF0C\u5982 \u7533\u8BF7\u4EBA / \u53D1\u5E03\u73AF\u5883",
+  [SelectorMode.TEXT_EXACT]: "\u6309\u94AE\u5B8C\u6574\u6587\u5B57\uFF0C\u5982 \u767B\u5F55",
+  [SelectorMode.TEXT_CONTAINS]: "\u6309\u94AE\u5305\u542B\u6587\u5B57\uFF0C\u5982 \u786E\u8BA4 / \u63D0\u4EA4",
   [SelectorMode.PARENT_TEXT_BUTTON]: '\u7236\u6587\u672C\u6216 "\u5BB9\u5668 >> \u6309\u94AE"\uFF0C\u5982 \u4E8C\u6B21\u786E\u8BA4 >> \u786E\u8BA4\u7EE7\u7EED',
   [SelectorMode.CSS]: "CSS \u9009\u62E9\u5668\uFF0C\u5982 #username",
   [SelectorMode.XPATH]: 'XPath\uFF0C\u5982 //button[contains(text(),"\u767B\u5F55")]'
@@ -588,56 +856,34 @@ function notify(msg) {
     elToast.hidden = true;
   }, 2400);
 }
-function createSelect(options, value, onChange) {
-  const sel = document.createElement("select");
-  for (const [val, label] of options) {
-    const opt = document.createElement("option");
-    opt.value = val;
-    opt.textContent = label;
-    sel.appendChild(opt);
-  }
-  sel.value = value;
-  sel.addEventListener("change", () => onChange(sel.value));
-  return sel;
-}
-function createGroupedSelectorSelect(value, onChange) {
-  const sel = document.createElement("select");
-  const groups = [
-    {
-      label: "\u8BED\u4E49\u9009\u62E9\u5668",
-      items: [
-        [SelectorMode.PLACEHOLDER, "Placeholder \u542B\u5173\u952E\u5B57"],
-        [SelectorMode.LABEL_AFTER, "Label \u540E\u8F93\u5165\u6846"],
-        [SelectorMode.TEXT_EXACT, "\u6309\u94AE\u6587\u672C\u7B49\u4E8E"],
-        [SelectorMode.TEXT_CONTAINS, "\u6309\u94AE\u6587\u672C\u5305\u542B"],
-        [SelectorMode.PARENT_TEXT_BUTTON, "\u7236\u5C42\u7EA7\u6309\u94AE"]
-      ]
-    },
-    {
-      label: "\u6807\u51C6\u9009\u62E9\u5668",
-      items: [
-        [SelectorMode.CSS, "CSS \u9009\u62E9\u5668"],
-        [SelectorMode.XPATH, "XPath"]
-      ]
-    }
-  ];
-  for (const g of groups) {
-    const og = document.createElement("optgroup");
-    og.label = g.label;
-    for (const [val, label] of g.items) {
-      const opt = document.createElement("option");
-      opt.value = val;
-      opt.textContent = label;
-      og.appendChild(opt);
-    }
-    sel.appendChild(og);
-  }
-  sel.value = value === SelectorMode.TEXT ? SelectorMode.TEXT_CONTAINS : value;
-  sel.addEventListener("change", () => onChange(sel.value));
-  return sel;
+function getActionTone(action) {
+  if (action === ActionType.INPUT) return "tone-input";
+  if (action === ActionType.CLICK) return "tone-click";
+  if (action === ActionType.CHECK) return "tone-check";
+  if (action === ActionType.SELECT) return "tone-select";
+  return "tone-util";
 }
 function hasStepAdvancedConfig(step) {
   return step.when?.type && step.when.type !== ConditionType.NONE || step.repeatCount && step.repeatCount > 1 || step.retryCount && step.retryCount > 0 || step.onError && step.onError !== ErrorPolicy.STOP;
+}
+function mountStaticIcons() {
+  document.getElementById("btn-clone-rule").appendChild(icon("copy", 14));
+  document.getElementById("btn-delete-rule").appendChild(icon("trash", 14));
+  const saveBtn = document.getElementById("btn-save-rule");
+  saveBtn.prepend(icon("save", 13));
+  document.getElementById("btn-toggle-tester").appendChild(icon("flask", 14));
+  document.getElementById("btn-add-url").prepend(icon("plus", 13));
+  document.getElementById("btn-add-var").prepend(icon("plus", 13));
+  document.getElementById("btn-add-step").prepend(icon("plus", 13));
+  triggerSelectWidget = createCustomSelect({
+    items: TRIGGER_ITEMS,
+    value: TriggerMode.AUTO,
+    tip: "\u9009\u62E9\u8BBF\u95EE\u5339\u914D\u7F51\u5740\u65F6\u81EA\u52A8\u6267\u884C\uFF0C\u8FD8\u662F\u4EC5\u5728\u5F39\u7A97\u624B\u52A8\u70B9\u51FB\u6267\u884C",
+    onChange: (val) => {
+      if (draftRule) draftRule.triggerMode = val;
+    }
+  });
+  document.getElementById("f-trigger-host").appendChild(triggerSelectWidget);
 }
 function updateGroupSelects() {
   const enabledCount = rules.filter((r) => r.enabled).length;
@@ -673,7 +919,7 @@ function renderSidebar() {
     const empty = document.createElement("div");
     empty.className = "muted-text";
     empty.style.padding = "16px";
-    empty.textContent = "\u6682\u65E0\u89C4\u5219";
+    empty.textContent = "\u6682\u65E0\u5339\u914D\u89C4\u5219";
     elCards.appendChild(empty);
     return;
   }
@@ -688,6 +934,7 @@ function renderSidebar() {
     titleWrap.className = "rule-item-title";
     const dot = document.createElement("span");
     dot.className = `dot ${rule.enabled ? "on" : ""}`;
+    dot.dataset.tip = rule.enabled ? "\u5DF2\u542F\u7528" : "\u5DF2\u505C\u7528";
     const name = document.createElement("span");
     name.className = "rule-item-name";
     name.textContent = rule.name;
@@ -695,7 +942,8 @@ function renderSidebar() {
     const cloneBtn = document.createElement("button");
     cloneBtn.type = "button";
     cloneBtn.className = "clone-mini";
-    cloneBtn.textContent = "\u590D\u5236";
+    cloneBtn.dataset.tip = "\u590D\u5236\u6B64\u89C4\u5219\u4E3A\u65B0\u5B9E\u4F8B";
+    cloneBtn.appendChild(icon("copy", 12));
     cloneBtn.addEventListener("click", async (e) => {
       e.stopPropagation();
       const copy = cloneRuleForInstance(rule);
@@ -723,7 +971,7 @@ function runUrlTester() {
   const testUrl = elTesterInput.value.trim();
   const rows = elUrlList.querySelectorAll(".url-row");
   if (!testUrl) {
-    elTesterResult.textContent = "\u7B49\u5F85\u8F93\u5165";
+    elTesterResult.textContent = "\u5F85\u6D4B";
     elTesterResult.className = "tester-badge";
     rows.forEach((r) => r.classList.remove("hit"));
     return;
@@ -763,19 +1011,23 @@ function renderUrlMatches() {
       draftRule.urlMatches[idx].pattern = patInput.value;
       runUrlTester();
     });
-    const typeSel = createSelect(MATCH_TYPE_OPTIONS, m.type, (val) => {
-      draftRule.urlMatches[idx].type = val;
-      patInput.placeholder = MATCH_PLACEHOLDERS[val] || "";
-      runUrlTester();
+    const typeSelect = createCustomSelect({
+      items: MATCH_TYPE_ITEMS,
+      value: m.type,
+      tip: "\u9009\u62E9\u7F51\u5740\u5339\u914D\u65B9\u5F0F\uFF1A\u652F\u6301 IP/\u7F51\u6BB5\u3001\u901A\u914D\u7B26\u3001\u5173\u952E\u5B57\u3001\u6B63\u5219\u7B49",
+      onChange: (val) => {
+        draftRule.urlMatches[idx].type = val;
+        patInput.placeholder = MATCH_PLACEHOLDERS[val] || "";
+        runUrlTester();
+      }
     });
-    typeSel.className = "url-mode";
-    urlGroup.append(typeSel, patInput);
+    urlGroup.append(typeSelect, patInput);
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "icon-btn del";
-    delBtn.textContent = "\xD7";
-    delBtn.title = "\u79FB\u9664\u6B64\u7F51\u5740\u89C4\u5219";
+    delBtn.dataset.tip = "\u79FB\u9664\u6B64\u6761\u7F51\u5740\u89C4\u5219";
     delBtn.disabled = draftRule.urlMatches.length <= 1;
+    delBtn.appendChild(icon("x", 13));
     delBtn.addEventListener("click", () => {
       draftRule.urlMatches.splice(idx, 1);
       renderUrlMatches();
@@ -803,8 +1055,10 @@ function renderVariables() {
     row.className = "var-row";
     const keyInput = document.createElement("input");
     keyInput.type = "text";
-    keyInput.placeholder = "\u53D8\u91CF\u540D\uFF0C\u5982 password";
+    keyInput.className = "mono";
+    keyInput.placeholder = "\u53D8\u91CF\u540D";
     keyInput.value = v.key;
+    keyInput.dataset.tip = "\u5728\u52A8\u4F5C\u503C\u91CC\u7528 {{\u53D8\u91CF\u540D}} \u5F15\u7528\u6B64\u53D8\u91CF";
     keyInput.addEventListener("input", () => {
       draftRule.variables[idx].key = keyInput.value.trim();
     });
@@ -815,202 +1069,214 @@ function renderVariables() {
     valInput.addEventListener("input", () => {
       draftRule.variables[idx].value = valInput.value;
     });
-    const secLabel = document.createElement("label");
-    secLabel.className = "inline-check";
-    const secCheck = document.createElement("input");
-    secCheck.type = "checkbox";
-    secCheck.checked = v.secret;
-    secCheck.addEventListener("change", () => {
-      draftRule.variables[idx].secret = secCheck.checked;
-      valInput.type = secCheck.checked ? "password" : "text";
+    const secBtn = document.createElement("button");
+    secBtn.type = "button";
+    secBtn.className = `icon-btn ${v.secret ? "active" : ""}`;
+    secBtn.dataset.tip = v.secret ? "\u5DF2\u6807\u8BB0\u4E3A\u654F\u611F\u53D8\u91CF\uFF1A\u8131\u654F\u5BFC\u51FA\u65F6\u5C06\u81EA\u52A8\u6E05\u7A7A\u6B64\u503C\uFF08\u70B9\u51FB\u53D6\u6D88\uFF09" : "\u70B9\u51FB\u6807\u8BB0\u4E3A\u654F\u611F\u53D8\u91CF\uFF08\u9690\u85CF\u5BC6\u7801\uFF0C\u8131\u654F\u5BFC\u51FA\u65F6\u6E05\u7A7A\uFF09";
+    secBtn.appendChild(icon(v.secret ? "lock" : "unlock", 13));
+    secBtn.addEventListener("click", () => {
+      draftRule.variables[idx].secret = !draftRule.variables[idx].secret;
+      renderVariables();
     });
-    secLabel.append(secCheck, document.createTextNode("\u654F\u611F"));
-    const revealBtn = document.createElement("button");
-    revealBtn.type = "button";
-    revealBtn.className = "btn sm";
-    revealBtn.textContent = "\u663E\u9690";
-    revealBtn.addEventListener("click", () => {
-      valInput.type = valInput.type === "password" ? "text" : "password";
+    let revealed = !v.secret;
+    const eyeBtn = document.createElement("button");
+    eyeBtn.type = "button";
+    eyeBtn.className = "icon-btn";
+    eyeBtn.dataset.tip = "\u5207\u6362\u663E\u793A\u6216\u9690\u85CF\u53D8\u91CF\u660E\u6587";
+    eyeBtn.appendChild(icon(revealed ? "eye" : "eyeOff", 13));
+    eyeBtn.addEventListener("click", () => {
+      revealed = !revealed;
+      valInput.type = revealed ? "text" : "password";
+      eyeBtn.textContent = "";
+      eyeBtn.appendChild(icon(revealed ? "eye" : "eyeOff", 13));
     });
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "icon-btn del";
-    delBtn.textContent = "\xD7";
+    delBtn.dataset.tip = "\u79FB\u9664\u6B64\u53D8\u91CF";
+    delBtn.appendChild(icon("trash", 13));
     delBtn.addEventListener("click", () => {
       draftRule.variables.splice(idx, 1);
       renderVariables();
     });
-    row.append(keyInput, valInput, secLabel, revealBtn, delBtn);
+    row.append(keyInput, valInput, secBtn, eyeBtn, delBtn);
     elVarsList.appendChild(row);
   });
 }
+function renderActionValueControl(valArea, step) {
+  const existingCover = valArea.querySelector(".action-cover");
+  Array.from(valArea.children).forEach((child) => {
+    if (child !== existingCover) child.remove();
+  });
+  if (step.action === ActionType.CHECK) {
+    const checkSelect = createCustomSelect({
+      items: [
+        { value: "true", label: "\u8BBE\u4E3A\u52FE\u9009", desc: "\u786E\u4FDD\u590D\u9009\u6846/\u5355\u9009\u6846\u5904\u4E8E\u9009\u4E2D\u72B6\u6001", icon: "checkBox" },
+        { value: "false", label: "\u53D6\u6D88\u52FE\u9009", desc: "\u786E\u4FDD\u590D\u9009\u6846\u5904\u4E8E\u672A\u9009\u4E2D\u72B6\u6001", icon: "x" }
+      ],
+      value: String(step.checked),
+      className: "val-check-trigger",
+      tip: "\u8BBE\u7F6E\u76EE\u6807\u590D\u9009\u6846\u7684\u6700\u7EC8\u52FE\u9009\u72B6\u6001",
+      onChange: (v) => {
+        step.checked = v === "true";
+      }
+    });
+    valArea.prepend(checkSelect);
+    return;
+  }
+  const inp = document.createElement("input");
+  inp.className = "action-val-input";
+  if (step.action === ActionType.WAIT) {
+    inp.type = "number";
+    inp.min = "200";
+    inp.step = "200";
+    inp.classList.add("mono");
+    inp.value = String(step.waitTimeoutMs);
+    inp.placeholder = "\u6700\u5927\u7B49\u5F85\u6BEB\u79D2 (\u5982 3000)";
+    inp.dataset.tip = "\u7B49\u5F85\u76EE\u6807\u5143\u7D20\u51FA\u73B0\u7684\u6700\u957F\u65F6\u95F4\uFF08\u6BEB\u79D2\uFF09";
+    inp.addEventListener("input", () => {
+      step.waitTimeoutMs = Math.max(200, Number(inp.value) || 200);
+    });
+  } else {
+    inp.type = "text";
+    inp.value = step.value;
+    inp.placeholder = step.action === ActionType.SELECT ? "\u4E0B\u62C9\u9009\u9879\u503C\u6216\u53EF\u89C1\u6587\u5B57" : step.action === ActionType.KEYPRESS ? "\u6309\u952E\u540D\uFF0C\u5982 Enter / Tab / Escape" : step.action === ActionType.SCROLL ? "bottom / top / \u6EDA\u52A8\u50CF\u7D20" : "\u8F93\u5165\u5185\u5BB9\u6216 {{\u53D8\u91CF}} / {{$date}}";
+    inp.addEventListener("input", () => {
+      step.value = inp.value;
+    });
+  }
+  valArea.prepend(inp);
+}
+var dragSourceIdx = null;
 function renderSteps() {
   elStepsList.textContent = "";
   if (!draftRule) return;
   elStepsCountTag.textContent = String(draftRule.steps.length);
-  const actionOpts = [
-    [ActionType.INPUT, "\u8F93\u5165"],
-    [ActionType.CLICK, "\u70B9\u51FB"],
-    [ActionType.CHECK, "\u52FE\u9009"],
-    [ActionType.SELECT, "\u4E0B\u62C9\u9009\u62E9"],
-    [ActionType.KEYPRESS, "\u6309\u952E"],
-    [ActionType.SCROLL, "\u6EDA\u52A8"],
-    [ActionType.WAIT, "\u7B49\u5F85"]
-  ];
-  const errorOpts = [
-    [ErrorPolicy.STOP, "\u5931\u8D25\u505C\u6B62"],
-    [ErrorPolicy.SKIP, "\u5931\u8D25\u8DF3\u8FC7"],
-    [ErrorPolicy.RELOAD, "\u5237\u65B0\u91CD\u8BD5"]
-  ];
-  const condOpts = [
-    [ConditionType.NONE, "\u65E0\u524D\u7F6E\u6761\u4EF6"],
-    [ConditionType.EXISTS, "\u6761\u4EF6\u5143\u7D20\u53EF\u89C1"],
-    [ConditionType.NOT_EXISTS, "\u6761\u4EF6\u5143\u7D20\u4E0D\u5B58\u5728"],
-    [ConditionType.VALUE_EQUALS, "\u5143\u7D20\u503C\u7B49\u4E8E"],
-    [ConditionType.VALUE_CONTAINS, "\u5143\u7D20\u503C\u5305\u542B"],
-    [ConditionType.CHECKED, "\u5DF2\u52FE\u9009"],
-    [ConditionType.UNCHECKED, "\u672A\u52FE\u9009"],
-    [ConditionType.TEXT_CONTAINS, "\u6587\u672C\u5305\u542B"]
-  ];
   draftRule.steps.forEach((step, idx) => {
     const wrap = document.createElement("div");
     wrap.className = "step-row-wrap";
+    wrap.dataset.index = String(idx);
     const main = document.createElement("div");
     main.className = "step-main";
     const num = document.createElement("span");
     num.className = "step-num";
     num.textContent = String(idx + 1).padStart(2, "0");
-    const toneClass = step.action === ActionType.INPUT ? "tone-input" : step.action === ActionType.CLICK ? "tone-click" : step.action === ActionType.CHECK ? "tone-check" : step.action === ActionType.SELECT ? "tone-select" : "tone-util";
-    const actionGroup = document.createElement("div");
-    actionGroup.className = `action-group ${toneClass}`;
-    const actionSel = createSelect(actionOpts, step.action, (val) => {
-      step.action = val;
-      renderSteps();
-    });
-    actionSel.className = "action-select";
-    actionGroup.appendChild(actionSel);
-    if (step.action === ActionType.WAIT) {
-      const waitInp = document.createElement("input");
-      waitInp.type = "number";
-      waitInp.min = "200";
-      waitInp.step = "200";
-      waitInp.className = "action-inline-val mono";
-      waitInp.value = String(step.waitTimeoutMs);
-      waitInp.title = "\u6700\u5927\u7B49\u5F85\u8D85\u65F6 (ms)";
-      waitInp.addEventListener("input", () => {
-        step.waitTimeoutMs = Math.max(200, Number(waitInp.value) || 200);
-      });
-      actionGroup.appendChild(waitInp);
-    } else if (step.action === ActionType.KEYPRESS || step.action === ActionType.SCROLL) {
-      const inlineInp = document.createElement("input");
-      inlineInp.type = "text";
-      inlineInp.className = "action-inline-val mono";
-      inlineInp.value = step.value;
-      inlineInp.placeholder = step.action === ActionType.KEYPRESS ? "Enter" : "bottom";
-      inlineInp.addEventListener("input", () => {
-        step.value = inlineInp.value;
-      });
-      actionGroup.appendChild(inlineInp);
-    }
     const selGroup = document.createElement("div");
     selGroup.className = "selector-group";
     const selInput = document.createElement("input");
     selInput.type = "text";
     selInput.className = "selector-input mono";
     selInput.value = step.selector;
-    const basePlaceholder = SELECTOR_PLACEHOLDERS[step.selectorMode] || "";
-    selInput.placeholder = step.action === ActionType.WAIT || step.action === ActionType.KEYPRESS || step.action === ActionType.SCROLL ? `\u53EF\u9009\u76EE\u6807\uFF1A${basePlaceholder}` : basePlaceholder;
+    selInput.placeholder = SELECTOR_PLACEHOLDERS[step.selectorMode] || "";
     selInput.addEventListener("input", () => {
       step.selector = selInput.value;
     });
-    const modeSel = createGroupedSelectorSelect(step.selectorMode, (val) => {
-      step.selectorMode = val;
-      selInput.placeholder = SELECTOR_PLACEHOLDERS[val] || "";
-    });
-    modeSel.className = "selector-mode";
-    selGroup.append(modeSel, selInput);
-    const needsValueSlot = step.action === ActionType.INPUT || step.action === ActionType.SELECT || step.action === ActionType.CHECK;
-    let arrowEl = null;
-    let valSlot = null;
-    if (needsValueSlot) {
-      arrowEl = document.createElement("span");
-      arrowEl.className = "value-arrow";
-      arrowEl.textContent = "\u2192";
-      valSlot = document.createElement("div");
-      valSlot.className = "value-slot";
-      if (step.action === ActionType.CHECK) {
-        valSlot.appendChild(
-          createSelect(
-            [
-              ["true", "\u8BBE\u4E3A\u52FE\u9009"],
-              ["false", "\u53D6\u6D88\u52FE\u9009"]
-            ],
-            String(step.checked),
-            (v) => {
-              step.checked = v === "true";
-            }
-          )
-        );
-      } else {
-        const valInput = document.createElement("input");
-        valInput.type = "text";
-        valInput.value = step.value;
-        valInput.placeholder = step.action === ActionType.SELECT ? "\u9009\u9879\u503C\u6216\u6587\u672C" : "\u8F93\u5165\u5185\u5BB9\u6216 {{\u53D8\u91CF}}";
-        valInput.addEventListener("input", () => {
-          step.value = valInput.value;
-        });
-        valSlot.appendChild(valInput);
+    const modeSelect = createCustomSelect({
+      items: SELECTOR_ITEMS,
+      value: step.selectorMode === SelectorMode.TEXT ? SelectorMode.TEXT_CONTAINS : step.selectorMode,
+      tip: "\u9009\u62E9\u5982\u4F55\u627E\u5230\u7F51\u9875\u4E0A\u7684\u8F93\u5165\u6846\u6216\u6309\u94AE\uFF08\u63A8\u8350\u4F18\u5148\u7528\u8BED\u4E49\u5B9A\u4F4D\uFF09",
+      onChange: (val) => {
+        step.selectorMode = val;
+        selInput.placeholder = SELECTOR_PLACEHOLDERS[val] || "";
       }
-    }
+    });
+    selGroup.append(modeSelect, selInput);
+    const arrow = document.createElement("span");
+    arrow.className = "flow-arrow";
+    arrow.textContent = "\u2192";
+    const actionBox = document.createElement("div");
+    const isNoInput = step.action === ActionType.CLICK;
+    actionBox.className = `action-box ${getActionTone(step.action)} ${isNoInput ? "no-input" : ""}`;
+    const valArea = document.createElement("div");
+    valArea.className = "action-val-area";
+    const cover = document.createElement("div");
+    cover.className = "action-cover";
+    cover.append(icon("click", 13), document.createTextNode("\u76F4\u63A5\u70B9\u51FB\u76EE\u6807 \xB7 \u65E0\u9700\u586B\u5199"));
+    valArea.appendChild(cover);
+    renderActionValueControl(valArea, step);
+    const actionSelect = createCustomSelect({
+      items: ACTION_ITEMS,
+      value: step.action,
+      tip: "\u9009\u62E9\u627E\u5230\u5143\u7D20\u540E\u8981\u6267\u884C\u7684\u64CD\u4F5C\u7C7B\u578B",
+      onChange: (val) => {
+        step.action = val;
+        actionBox.className = `action-box ${getActionTone(val)} ${val === ActionType.CLICK ? "no-input" : ""}`;
+        renderActionValueControl(valArea, step);
+      }
+    });
+    actionBox.append(actionSelect, valArea);
     const actions = document.createElement("div");
     actions.className = "step-actions";
+    const gripBtn = document.createElement("button");
+    gripBtn.type = "button";
+    gripBtn.className = "icon-btn drag-handle";
+    gripBtn.draggable = true;
+    gripBtn.dataset.tip = "\u6309\u4F4F\u62D6\u52A8\u53EF\u8C03\u6574\u6B65\u9AA4\u6267\u884C\u987A\u5E8F";
+    gripBtn.appendChild(icon("grip", 14, 2.2));
+    gripBtn.addEventListener("dragstart", (e) => {
+      dragSourceIdx = idx;
+      wrap.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", String(idx));
+      if (e.dataTransfer.setDragImage) {
+        e.dataTransfer.setDragImage(wrap, 24, 18);
+      }
+    });
+    gripBtn.addEventListener("dragend", () => {
+      wrap.classList.remove("dragging");
+      dragSourceIdx = null;
+      elStepsList.querySelectorAll(".drop-before, .drop-after").forEach((el) => {
+        el.classList.remove("drop-before", "drop-after");
+      });
+    });
     const isOpen = expandedSteps.has(step.id);
     const advBtn = document.createElement("button");
     advBtn.type = "button";
     advBtn.className = `icon-btn ${isOpen ? "active" : ""}`;
-    advBtn.title = "\u9AD8\u7EA7\u9009\u9879\uFF08\u6761\u4EF6\u3001\u91CD\u8BD5\u3001\u5EF6\u65F6\uFF09";
-    advBtn.textContent = "\u2699";
+    advBtn.dataset.tip = "\u9AD8\u7EA7\u9009\u9879\uFF1A\u524D\u7F6E\u6761\u4EF6\u3001\u91CD\u590D\u6B21\u6570\u3001\u5931\u8D25\u91CD\u8BD5\u4E0E\u5EF6\u65F6";
+    advBtn.appendChild(icon("sliders", 13));
     if (hasStepAdvancedConfig(step)) {
       const dot = document.createElement("span");
       dot.className = "adv-dot";
       advBtn.appendChild(dot);
     }
-    const upBtn = document.createElement("button");
-    upBtn.type = "button";
-    upBtn.className = "icon-btn";
-    upBtn.textContent = "\u2191";
-    upBtn.title = "\u4E0A\u79FB";
-    upBtn.disabled = idx === 0;
-    upBtn.addEventListener("click", () => {
-      [draftRule.steps[idx - 1], draftRule.steps[idx]] = [draftRule.steps[idx], draftRule.steps[idx - 1]];
-      renderSteps();
-    });
-    const downBtn = document.createElement("button");
-    downBtn.type = "button";
-    downBtn.className = "icon-btn";
-    downBtn.textContent = "\u2193";
-    downBtn.title = "\u4E0B\u79FB";
-    downBtn.disabled = idx === draftRule.steps.length - 1;
-    downBtn.addEventListener("click", () => {
-      [draftRule.steps[idx + 1], draftRule.steps[idx]] = [draftRule.steps[idx], draftRule.steps[idx + 1]];
-      renderSteps();
-    });
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "icon-btn del";
-    delBtn.textContent = "\xD7";
-    delBtn.title = "\u5220\u9664\u6B65\u9AA4";
+    delBtn.dataset.tip = "\u5220\u9664\u6B64\u6267\u884C\u6B65\u9AA4";
+    delBtn.appendChild(icon("trash", 13));
     delBtn.addEventListener("click", () => {
       expandedSteps.delete(step.id);
       draftRule.steps.splice(idx, 1);
       renderSteps();
     });
-    actions.append(advBtn, upBtn, downBtn, delBtn);
-    if (needsValueSlot) {
-      main.append(num, actionGroup, selGroup, arrowEl, valSlot, actions);
-    } else {
-      main.append(num, actionGroup, selGroup, actions);
-    }
+    actions.append(gripBtn, advBtn, delBtn);
+    main.append(num, selGroup, arrow, actionBox, actions);
+    wrap.addEventListener("dragover", (e) => {
+      if (dragSourceIdx === null || dragSourceIdx === idx) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      const rect = wrap.getBoundingClientRect();
+      const after = e.clientY > rect.top + rect.height / 2;
+      wrap.classList.toggle("drop-before", !after);
+      wrap.classList.toggle("drop-after", after);
+    });
+    wrap.addEventListener("dragleave", () => {
+      wrap.classList.remove("drop-before", "drop-after");
+    });
+    wrap.addEventListener("drop", (e) => {
+      e.preventDefault();
+      if (dragSourceIdx === null || dragSourceIdx === idx) return;
+      const rect = wrap.getBoundingClientRect();
+      const after = e.clientY > rect.top + rect.height / 2;
+      const [moved] = draftRule.steps.splice(dragSourceIdx, 1);
+      let targetIdx = idx;
+      if (dragSourceIdx < idx) targetIdx--;
+      if (after) targetIdx++;
+      draftRule.steps.splice(targetIdx, 0, moved);
+      dragSourceIdx = null;
+      renderSteps();
+    });
     const adv = document.createElement("div");
     adv.className = "step-adv";
     adv.hidden = !isOpen;
@@ -1027,7 +1293,7 @@ function renderSteps() {
     });
     const line1 = document.createElement("div");
     line1.className = "adv-line";
-    const mkNum = (labelText, val, min, max, onInput) => {
+    const mkNum = (labelText, tip, val, min, max, onInput) => {
       const inp = document.createElement("input");
       inp.type = "number";
       inp.min = String(min);
@@ -1035,37 +1301,40 @@ function renderSteps() {
       inp.value = String(val);
       inp.addEventListener("input", () => onInput(Number(inp.value) || 0));
       const lb = document.createElement("label");
+      lb.dataset.tip = tip;
       lb.append(document.createTextNode(labelText), inp);
       return lb;
     };
     line1.append(
-      mkNum("\u5EF6\u65F6(ms)", step.delayMs, 0, null, (n) => {
+      mkNum("\u5EF6\u65F6(ms)", "\u672C\u6B65\u6267\u884C\u5B8C\u540E\u6682\u505C\u591A\u5C11\u6BEB\u79D2\u518D\u6267\u884C\u4E0B\u4E00\u6B65", step.delayMs, 0, null, (n) => {
         step.delayMs = Math.max(0, n);
       }),
-      mkNum("\u8D85\u65F6(ms)", step.waitTimeoutMs, 200, null, (n) => {
+      mkNum("\u8D85\u65F6(ms)", "\u5143\u7D20\u5C1A\u672A\u52A0\u8F7D\u51FA\u6765\u65F6\u6700\u591A\u7B49\u5F85\u591A\u5C11\u6BEB\u79D2", step.waitTimeoutMs, 200, null, (n) => {
         step.waitTimeoutMs = Math.max(200, n);
       }),
-      mkNum("\u91CD\u590D", step.repeatCount ?? 1, 1, 50, (n) => {
+      mkNum("\u91CD\u590D", "\u672C\u6B65\u8FDE\u7EED\u91CD\u590D\u6267\u884C\u7684\u6B21\u6570\uFF08\u9002\u5408\u8FDE\u70B9\u6309\u94AE\uFF09", step.repeatCount ?? 1, 1, 50, (n) => {
         step.repeatCount = Math.min(50, Math.max(1, n));
       }),
-      mkNum("\u91CD\u8BD5", step.retryCount ?? 0, 0, 20, (n) => {
+      mkNum("\u91CD\u8BD5", "\u627E\u4E0D\u5230\u5143\u7D20\u65F6\u81EA\u52A8\u91CD\u8BD5\u7684\u6B21\u6570", step.retryCount ?? 0, 0, 20, (n) => {
         step.retryCount = Math.min(20, Math.max(0, n));
       })
     );
-    const errLb = document.createElement("label");
-    errLb.append(
-      document.createTextNode("\u5931\u8D25\u7B56\u7565"),
-      createSelect(errorOpts, step.onError || ErrorPolicy.STOP, (val) => {
+    const errSelect = createCustomSelect({
+      items: ERROR_ITEMS,
+      value: step.onError || ErrorPolicy.STOP,
+      tip: "\u672C\u6B65\u6267\u884C\u5931\u8D25\u6216\u627E\u4E0D\u5230\u5143\u7D20\u65F6\u7684\u5904\u7406\u7B56\u7565",
+      onChange: (val) => {
         step.onError = val;
         step.optional = val === ErrorPolicy.SKIP;
-      })
-    );
-    line1.appendChild(errLb);
+      }
+    });
+    line1.appendChild(errSelect);
     if (lastPick?.selector) {
       const pasteBtn = document.createElement("button");
       pasteBtn.type = "button";
-      pasteBtn.className = "btn sm";
-      pasteBtn.textContent = "\u586B\u5165\u4E0A\u6B21\u62FE\u53D6";
+      pasteBtn.className = "btn xs with-ico";
+      pasteBtn.dataset.tip = `\u4E00\u952E\u586B\u5165\u4E0A\u6B21\u62FE\u53D6\u7684\u9009\u62E9\u5668\uFF1A${lastPick.selector}`;
+      pasteBtn.append(icon("crosshair", 12), document.createTextNode("\u586B\u5165\u62FE\u53D6"));
       pasteBtn.addEventListener("click", () => {
         if (step.selectorMode === SelectorMode.XPATH && lastPick.xpath) {
           step.selector = lastPick.xpath;
@@ -1079,25 +1348,30 @@ function renderSteps() {
     }
     const condLine = document.createElement("div");
     condLine.className = "cond-line";
-    const cType = createSelect(condOpts, step.when?.type || ConditionType.NONE, (val) => {
-      step.when = { ...step.when || {}, type: val };
+    const condSelect = createCustomSelect({
+      items: CONDITION_ITEMS,
+      value: step.when?.type || ConditionType.NONE,
+      tip: "\u8BBE\u7F6E\u6267\u884C\u6B64\u6B65\u9AA4\u7684\u524D\u63D0\u6761\u4EF6\uFF08\u4E0D\u6EE1\u8DB3\u5219\u81EA\u52A8\u8DF3\u8FC7\u6B64\u6B65\uFF09",
+      onChange: (val) => {
+        step.when = { ...step.when || {}, type: val };
+      }
     });
     const cSel = document.createElement("input");
     cSel.type = "text";
     cSel.className = "mono";
-    cSel.placeholder = "\u524D\u7F6E\u6761\u4EF6\u5143\u7D20 CSS / XPath";
+    cSel.placeholder = "\u6761\u4EF6\u5143\u7D20\u7684 CSS / XPath\uFF08\u5982 #env-select\uFF09";
     cSel.value = step.when?.selector || "";
     cSel.addEventListener("input", () => {
       step.when = { ...step.when || {}, selector: cSel.value };
     });
     const cVal = document.createElement("input");
     cVal.type = "text";
-    cVal.placeholder = "\u671F\u671B\u503C\u6216\u6587\u672C";
+    cVal.placeholder = "\u671F\u671B\u503C\u6216\u6587\u672C\uFF08\u5982 staging\uFF09";
     cVal.value = step.when?.value || "";
     cVal.addEventListener("input", () => {
       step.when = { ...step.when || {}, value: cVal.value };
     });
-    condLine.append(cType, cSel, cVal);
+    condLine.append(condSelect, cSel, cVal);
     adv.append(line1, condLine);
     wrap.append(main, adv);
     elStepsList.appendChild(wrap);
@@ -1112,7 +1386,7 @@ function bindEditor(rule) {
   document.getElementById("f-name").value = draftRule.name;
   document.getElementById("f-enabled").checked = draftRule.enabled;
   document.getElementById("f-group").value = draftRule.group;
-  document.getElementById("f-trigger").value = draftRule.triggerMode;
+  triggerSelectWidget?.setValue(draftRule.triggerMode);
   document.getElementById("f-cooldown").value = String(draftRule.cooldownMs);
   document.getElementById("f-notes").value = draftRule.notes;
   renderUrlMatches();
@@ -1197,8 +1471,9 @@ document.getElementById("set-show-toast").addEventListener("change", async (e) =
 elSearch.addEventListener("input", renderSidebar);
 elFilterGroup.addEventListener("change", renderSidebar);
 elTesterInput.addEventListener("input", runUrlTester);
-document.getElementById("btn-toggle-tester").addEventListener("click", () => {
+document.getElementById("btn-toggle-tester").addEventListener("click", (e) => {
   elTesterDrawer.hidden = !elTesterDrawer.hidden;
+  e.currentTarget.classList.toggle("active", !elTesterDrawer.hidden);
   if (!elTesterDrawer.hidden) elTesterInput.focus();
 });
 document.getElementById("btn-add-rule").addEventListener("click", async () => {
@@ -1228,7 +1503,7 @@ document.getElementById("btn-add-template").addEventListener("click", () => {
     info.append(title, desc);
     const useBtn = document.createElement("button");
     useBtn.type = "button";
-    useBtn.className = "btn primary sm";
+    useBtn.className = "btn primary xs";
     useBtn.textContent = "\u4F7F\u7528";
     useBtn.addEventListener("click", async () => {
       const created = cloneRuleForInstance(tpl, { name: tpl.name });
@@ -1271,7 +1546,6 @@ elForm.addEventListener("submit", async (e) => {
     enabled: document.getElementById("f-enabled").checked,
     name: document.getElementById("f-name").value,
     group: document.getElementById("f-group").value,
-    triggerMode: document.getElementById("f-trigger").value,
     cooldownMs: Number(document.getElementById("f-cooldown").value) || 0,
     notes: document.getElementById("f-notes").value,
     updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -1288,7 +1562,7 @@ elForm.addEventListener("submit", async (e) => {
   else rules.unshift(updated);
   await persistRules();
   selectRule(updated.id);
-  notify("\u5DF2\u4FDD\u5B58");
+  notify("\u89C4\u5219\u5DF2\u4FDD\u5B58");
 });
 document.getElementById("btn-clone-rule").addEventListener("click", async () => {
   if (!draftRule) return;
@@ -1368,13 +1642,15 @@ document.getElementById("btn-clear-logs").addEventListener("click", async () => 
   notify("\u5DF2\u6E05\u7A7A\u65E5\u5FD7");
 });
 async function init() {
+  initTooltipEngine();
+  mountStaticIcons();
   const settings = await Store.getSettings();
   document.getElementById("set-global-enabled").checked = settings.globalEnabled;
   document.getElementById("set-show-toast").checked = settings.showToast;
   lastPick = await Store.getLastPick();
   if (lastPick?.selector) {
     const hint = document.getElementById("editor-pick-hint");
-    hint.textContent = `\u6700\u8FD1\u62FE\u53D6\uFF1A${lastPick.selector}`;
+    hint.textContent = `\u62FE\u53D6: ${lastPick.selector}`;
     hint.hidden = false;
   }
   rules = await Store.getRules();

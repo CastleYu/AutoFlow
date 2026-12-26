@@ -8,28 +8,28 @@
 </head>
 <body>
   <div class="shell">
-    <!-- LEFT GRAPHITE NAVIGATION & RULE RAIL -->
+    <!-- LEFT GRAPHITE RAIL -->
     <aside class="rail">
       <div class="rail-brand">
         <div class="brand-mark">
           <img src="../icons/icon-48.png" alt="AutoFlow" width="20" height="20">
           <span class="brand-name">AutoFlow</span>
         </div>
-        <span class="stat-badge" id="header-stats">0 / 0</span>
+        <span class="stat-badge" id="header-stats" data-tip="当前已启用规则数 / 规则总数">0 / 0</span>
       </div>
 
       <nav class="rail-nav" role="tablist">
-        <button class="nav-tab active" data-tab="rules" type="button">规则</button>
-        <button class="nav-tab" data-tab="transfer" type="button">导入导出</button>
-        <button class="nav-tab" data-tab="logs" type="button">日志</button>
+        <button class="nav-tab active" data-tab="rules" type="button" data-tip="配置与管理网址自动化规则">规则</button>
+        <button class="nav-tab" data-tab="transfer" type="button" data-tip="导入或导出团队共享的 JSON 规则包">导入导出</button>
+        <button class="nav-tab" data-tab="logs" type="button" data-tip="查看最近 100 条自动执行结果与报错原因">日志</button>
       </nav>
 
       <div class="rail-tools">
-        <input type="search" id="search-rules" class="rail-search" placeholder="搜索规则、IP 或关键字...">
+        <input type="search" id="search-rules" class="rail-search" placeholder="搜索规则、IP 或关键字..." data-tip="按规则名、网址或分组实时过滤">
         <div class="rail-btn-row">
-          <button class="btn-rail primary" id="btn-add-rule" type="button">+ 新建</button>
-          <button class="btn-rail" id="btn-add-template" type="button">预设</button>
-          <select id="filter-group" class="rail-select" title="按分组筛选">
+          <button class="btn-rail primary" id="btn-add-rule" type="button" data-tip="新建一条空白自动化规则">+ 新建</button>
+          <button class="btn-rail" id="btn-add-template" type="button" data-tip="从内置场景模板一键创建（内网登录 / 条件表单）">预设</button>
+          <select id="filter-group" class="rail-select" data-tip="按项目分组筛选左侧规则列表">
             <option value="">全部分组</option>
           </select>
         </div>
@@ -38,18 +38,18 @@
       <div class="rule-list" id="rule-cards"></div>
 
       <div class="rail-footer">
-        <label class="rail-toggle">
+        <label class="rail-toggle" data-tip="关闭后所有网页都不会自动执行，仍可手动触发">
           <input type="checkbox" id="set-global-enabled">
-          <span>全局自动执行</span>
+          <span>全局自动</span>
         </label>
-        <label class="rail-toggle">
+        <label class="rail-toggle" data-tip="自动执行完成后在网页右下角显示状态提示条">
           <input type="checkbox" id="set-show-toast">
-          <span>页面提示</span>
+          <span>执行提示</span>
         </label>
       </div>
     </aside>
 
-    <!-- RIGHT FULL-BLEED WORKSPACE -->
+    <!-- RIGHT WORKSPACE -->
     <main class="main-stage">
       <!-- TAB 1: RULE EDITOR -->
       <section class="panel active" id="panel-rules">
@@ -60,15 +60,12 @@
 
         <form id="rule-form" class="editor-form" hidden>
           <header class="cmd-bar">
-            <input type="text" id="f-name" class="title-input" required placeholder="输入规则名称...">
+            <input type="text" id="f-name" class="title-input" required placeholder="输入规则名称..." data-tip="点击直接修改规则名称">
 
             <div class="cmd-meta">
-              <input type="text" id="f-group" class="meta-pill" placeholder="分组" title="项目分组">
-              <select id="f-trigger" class="meta-pill" title="触发方式">
-                <option value="auto">自动触发</option>
-                <option value="manual">仅手动</option>
-              </select>
-              <label class="meta-num" title="同页防循环冷却时间">
+              <input type="text" id="f-group" class="meta-pill" placeholder="分组" data-tip="用于给同项目或同环境规则归类，导出时可按分组筛选">
+              <div id="f-trigger-host"></div>
+              <label class="meta-num" data-tip="同页面重复触发的最小间隔（毫秒），防止登录失败死循环">
                 <span>冷却</span>
                 <input type="number" id="f-cooldown" min="0" step="500" value="8000">
                 <span>ms</span>
@@ -76,13 +73,13 @@
             </div>
 
             <div class="cmd-actions">
-              <label class="toggle-chip" title="启用或停用此规则">
+              <label class="toggle-chip" data-tip="勾选后访问匹配网址会自动运行；取消勾选则暂不生效">
                 <input type="checkbox" id="f-enabled">
                 <span>启用</span>
               </label>
-              <button class="btn xs" id="btn-clone-rule" type="button">复制</button>
-              <button class="btn xs ghost-danger" id="btn-delete-rule" type="button">删除</button>
-              <button class="btn xs primary" type="submit">保存</button>
+              <button class="icon-btn-bar" id="btn-clone-rule" type="button" data-tip="复制当前规则为新实例（适合同项目多 IP 不同密码场景）"></button>
+              <button class="icon-btn-bar danger" id="btn-delete-rule" type="button" data-tip="删除当前规则（需二次确认）"></button>
+              <button class="btn xs primary with-ico" id="btn-save-rule" type="submit" data-tip="保存当前规则的全部修改">保存</button>
             </div>
           </header>
 
@@ -99,14 +96,14 @@
                     <span class="count-tag" id="url-count-tag"></span>
                   </div>
                   <div class="card-ops">
-                    <button class="link-btn" id="btn-toggle-tester" type="button">测试网址</button>
-                    <button class="btn xs" id="btn-add-url" type="button">+ 添加网址</button>
+                    <button class="icon-btn-sm" id="btn-toggle-tester" type="button" data-tip="展开网址测试器：粘贴任意网址检查能命中哪几条规则"></button>
+                    <button class="btn xs with-ico" id="btn-add-url" type="button" data-tip="给当前规则追加一条网址条件（命中任意一条即触发）">网址</button>
                   </div>
                 </div>
                 <div id="url-matches-list" class="url-list"></div>
 
                 <div class="tester-drawer" id="tester-drawer" hidden>
-                  <input type="text" id="url-tester-input" class="mono" placeholder="粘贴网址验证命中，如 http://192.168.3.23:8080/login">
+                  <input type="text" id="url-tester-input" class="mono" placeholder="粘贴完整网址测试，如 http://192.168.3.23:8080/login">
                   <span class="tester-badge" id="url-tester-result">待测</span>
                 </div>
               </section>
@@ -119,11 +116,11 @@
                     <span class="count-tag" id="vars-count-meta"></span>
                   </div>
                   <div class="card-ops">
-                    <button class="btn xs" id="btn-add-var" type="button">+ 添加变量</button>
+                    <button class="btn xs with-ico" id="btn-add-var" type="button" data-tip="添加 {{变量名}} 参数，复制规则后只需改变量值（如不同密码）">变量</button>
                   </div>
                 </div>
                 <div id="vars-list" class="vars-list"></div>
-                <input type="text" id="f-notes" class="notes-inline" placeholder="备注说明（可选）">
+                <input type="text" id="f-notes" class="notes-inline" placeholder="备注说明（可选）" data-tip="记录适用环境、账号角色或注意事项，不影响执行">
               </section>
             </div>
 
@@ -136,8 +133,8 @@
                   <span class="count-tag" id="steps-count-tag"></span>
                 </div>
                 <div class="card-ops">
-                  <span class="pick-hint" id="editor-pick-hint" hidden></span>
-                  <button class="btn xs primary" id="btn-add-step" type="button">+ 添加动作</button>
+                  <span class="pick-hint" id="editor-pick-hint" hidden data-tip="上次通过扩展弹窗「拾取元素」获取的选择器，可在步骤高级面板一键填入"></span>
+                  <button class="btn xs primary with-ico" id="btn-add-step" type="button" data-tip="追加一个新的执行动作（支持拖动调整顺序）">动作</button>
                 </div>
               </div>
               <div id="steps-list" class="steps-pipeline"></div>
@@ -160,8 +157,8 @@
             <label class="field">
               <span>敏感变量处理</span>
               <select id="export-mode">
-                <option value="redacted">脱敏导出（清空密码等敏感变量）</option>
-                <option value="full">完整导出（含密码，仅限团队内部）</option>
+                <option value="redacted">脱敏导出（清空密码等敏感变量，适合共享模板）</option>
+                <option value="full">完整导出（含密码原值，仅限团队内部）</option>
               </select>
             </label>
             <div class="btn-row">
@@ -175,8 +172,8 @@
             <label class="field">
               <span>导入策略</span>
               <select id="import-mode">
-                <option value="merge">合并导入（保留现有规则）</option>
-                <option value="replace">覆盖导入（替换全部）</option>
+                <option value="merge">合并导入（按 ID 更新或新增，保留现有规则）</option>
+                <option value="replace">覆盖导入（替换全部现有规则）</option>
               </select>
             </label>
             <label class="field">
@@ -185,7 +182,7 @@
             </label>
             <textarea id="import-text" class="mono import-area" rows="9" placeholder='{"schemaVersion": 3, "rules": [...]}'></textarea>
             <div class="btn-row">
-              <button class="btn primary" id="btn-import-run" type="button">导入</button>
+              <button class="btn primary" id="btn-import-run" type="button">执行导入</button>
               <span class="muted-text" id="import-status"></span>
             </div>
           </div>
@@ -198,8 +195,8 @@
           <div class="card-head">
             <h3>最近执行日志</h3>
             <div class="card-ops">
-              <button class="btn xs" id="btn-refresh-logs" type="button">刷新</button>
-              <button class="btn xs ghost-danger" id="btn-clear-logs" type="button">清空</button>
+              <button class="btn xs" id="btn-refresh-logs" type="button" data-tip="重新读取最新执行记录">刷新</button>
+              <button class="btn xs ghost-danger" id="btn-clear-logs" type="button" data-tip="清空所有历史执行日志">清空</button>
             </div>
           </div>
           <div class="table-wrap">
