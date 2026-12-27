@@ -8,10 +8,10 @@ const BUTTON_ONLY_QUERY =
   'button, a, input[type="submit"], input[type="button"], [role="button"], .ant-btn, .el-button';
 
 const FORM_CONTROL_QUERY =
-  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"], .el-select__wrapper, .ant-select-selector, [role="combobox"]';
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"], .el-select__wrapper, .ant-select-selector, mat-select, nz-select, [role="combobox"]';
 
 const SPECIFIC_OPTION_QUERY =
-  '.el-select-dropdown__item, .ant-select-item-option, .arco-select-option, .n-base-select-option';
+  '.el-select-dropdown__item, .ant-select-item-option, nz-option-item, mat-option, .arco-select-option, .n-base-select-option';
 const GENERIC_OPTION_QUERY = '[role="option"], .dropdown-item';
 
 function normalizeCjkSpaces(str) {
@@ -93,22 +93,32 @@ function queryAfterLabel(doc, keyword, exactOnly = false) {
     if (inner && isVisible(inner)) return inner;
   }
 
-  // 2. Semantic title/label nodes (AntD / ElementUI / table th/td / dt / span / div)
+  // 2. Semantic title/label nodes (prioritize real form labels before generic span/div; skip nav/link/button)
+  const labelPriority = (el) => {
+    const t = el.tagName.toLowerCase();
+    if (t === 'label' || t === 'mat-label' || t === 'nz-form-label' || t === 'th' || t === 'dt') return 0;
+    return 1;
+  };
   const titleCandidates = Array.from(
-    doc.querySelectorAll('label, th, td, dt, span, div, p, h1, h2, h3, h4, h5, h6')
+    doc.querySelectorAll('label, mat-label, nz-form-label, th, td, dt, span, div, p, h1, h2, h3, h4, h5, h6')
   )
-    .filter((el) => isVisible(el) && !el.matches(FORM_CONTROL_QUERY))
-    .map((el) => ({ el, text: getLabelText(el) }))
+    .filter(
+      (el) =>
+        isVisible(el) &&
+        !el.matches(FORM_CONTROL_QUERY) &&
+        !el.closest('nav, aside, a, button, [role="navigation"]')
+    )
+    .map((el) => ({ el, text: getLabelText(el), prio: labelPriority(el) }))
     .filter(({ text }) => {
       if (text.length === 0 || text.length > 60) return false;
       return exactOnly ? norm(text) === lower : text.toLowerCase().includes(lower);
     })
-    .sort((a, b) => a.text.length - b.text.length);
+    .sort((a, b) => a.prio - b.prio || a.text.length - b.text.length);
 
   for (const { el } of titleCandidates) {
     // Check immediate sibling or nearest form-row container
     const container =
-      el.closest('.ant-form-item, .el-form-item, .form-group, .field, tr, li, dl') ||
+      el.closest('.ant-form-item, .el-form-item, mat-form-field, nz-form-item, .form-group, .field, tr, li, dl') ||
       el.parentElement;
     if (container) {
       const controls = Array.from(container.querySelectorAll(FORM_CONTROL_QUERY)).filter(isVisible);
@@ -354,14 +364,15 @@ async function selectOption(el, targetValue) {
     return;
   }
 
-  // Support custom dropdowns (Element Plus / ElementUI / Ant Design / Arco / Naive UI / ARIA combobox)
-  const isAntSelect = Boolean(el.closest('.ant-select'));
+  // Support custom dropdowns (Element Plus / Ant Design / Angular Material / NG-ZORRO / Arco / Naive UI)
+  const isReactAntSelect = Boolean(el.closest('.ant-select')) && !el.closest('nz-select');
   const trigger =
-    el.closest('.el-select__wrapper, .el-select, .ant-select-selector, .ant-select, .arco-select, [role="combobox"]') ||
-    el;
+    el.closest(
+      '.el-select__wrapper, .el-select, mat-select, nz-select, .ant-select-selector, .ant-select, .arco-select, [role="combobox"]'
+    ) || el;
   trigger.scrollIntoView?.({ block: 'center', behavior: 'instant' });
-  if (isAntSelect) {
-    // Ant Design (rc-select) toggles on mousedown; firing click right after would close it
+  if (isReactAntSelect) {
+    // React Ant Design (rc-select) toggles on mousedown; firing click right after would close it
     trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
   } else {
     trigger.click();

@@ -391,8 +391,8 @@
   // src/content/dom-actions.js
   var CLICKABLE_QUERY = 'button, a, input[type="submit"], input[type="button"], [role="button"], .ant-btn, .el-button, label, [role="option"], [role="menuitem"]';
   var BUTTON_ONLY_QUERY = 'button, a, input[type="submit"], input[type="button"], [role="button"], .ant-btn, .el-button';
-  var FORM_CONTROL_QUERY = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"], .el-select__wrapper, .ant-select-selector, [role="combobox"]';
-  var SPECIFIC_OPTION_QUERY = ".el-select-dropdown__item, .ant-select-item-option, .arco-select-option, .n-base-select-option";
+  var FORM_CONTROL_QUERY = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"], .el-select__wrapper, .ant-select-selector, mat-select, nz-select, [role="combobox"]';
+  var SPECIFIC_OPTION_QUERY = ".el-select-dropdown__item, .ant-select-item-option, nz-option-item, mat-option, .arco-select-option, .n-base-select-option";
   var GENERIC_OPTION_QUERY = '[role="option"], .dropdown-item';
   function normalizeCjkSpaces(str) {
     return String(str || "").replace(/\s+/g, " ").trim().replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1");
@@ -452,14 +452,21 @@
       const inner = matchedLabel.querySelector(FORM_CONTROL_QUERY);
       if (inner && isVisible(inner)) return inner;
     }
+    const labelPriority = (el) => {
+      const t = el.tagName.toLowerCase();
+      if (t === "label" || t === "mat-label" || t === "nz-form-label" || t === "th" || t === "dt") return 0;
+      return 1;
+    };
     const titleCandidates = Array.from(
-      doc.querySelectorAll("label, th, td, dt, span, div, p, h1, h2, h3, h4, h5, h6")
-    ).filter((el) => isVisible(el) && !el.matches(FORM_CONTROL_QUERY)).map((el) => ({ el, text: getLabelText(el) })).filter(({ text }) => {
+      doc.querySelectorAll("label, mat-label, nz-form-label, th, td, dt, span, div, p, h1, h2, h3, h4, h5, h6")
+    ).filter(
+      (el) => isVisible(el) && !el.matches(FORM_CONTROL_QUERY) && !el.closest('nav, aside, a, button, [role="navigation"]')
+    ).map((el) => ({ el, text: getLabelText(el), prio: labelPriority(el) })).filter(({ text }) => {
       if (text.length === 0 || text.length > 60) return false;
       return exactOnly ? norm(text) === lower : text.toLowerCase().includes(lower);
-    }).sort((a, b) => a.text.length - b.text.length);
+    }).sort((a, b) => a.prio - b.prio || a.text.length - b.text.length);
     for (const { el } of titleCandidates) {
-      const container = el.closest(".ant-form-item, .el-form-item, .form-group, .field, tr, li, dl") || el.parentElement;
+      const container = el.closest(".ant-form-item, .el-form-item, mat-form-field, nz-form-item, .form-group, .field, tr, li, dl") || el.parentElement;
       if (container) {
         const controls = Array.from(container.querySelectorAll(FORM_CONTROL_QUERY)).filter(isVisible);
         const after = controls.find(
@@ -664,10 +671,12 @@
       el.dispatchEvent(new Event("change", { bubbles: true }));
       return;
     }
-    const isAntSelect = Boolean(el.closest(".ant-select"));
-    const trigger = el.closest('.el-select__wrapper, .el-select, .ant-select-selector, .ant-select, .arco-select, [role="combobox"]') || el;
+    const isReactAntSelect = Boolean(el.closest(".ant-select")) && !el.closest("nz-select");
+    const trigger = el.closest(
+      '.el-select__wrapper, .el-select, mat-select, nz-select, .ant-select-selector, .ant-select, .arco-select, [role="combobox"]'
+    ) || el;
     trigger.scrollIntoView?.({ block: "center", behavior: "instant" });
-    if (isAntSelect) {
+    if (isReactAntSelect) {
       trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
     } else {
       trigger.click();
