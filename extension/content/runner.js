@@ -389,11 +389,126 @@
   };
 
   // src/content/dom-actions.js
-  var CLICKABLE_QUERY = 'button, a, input[type="submit"], input[type="button"], [role="button"], .ant-btn, .el-button, label, [role="option"], [role="menuitem"]';
-  var BUTTON_ONLY_QUERY = 'button, a, input[type="submit"], input[type="button"], [role="button"], .ant-btn, .el-button';
-  var FORM_CONTROL_QUERY = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"], .el-select__wrapper, .ant-select-selector, mat-select, nz-select, [role="combobox"]';
-  var SPECIFIC_OPTION_QUERY = ".el-select-dropdown__item, .ant-select-item-option, nz-option-item, mat-option, .arco-select-option, .n-base-select-option";
-  var GENERIC_OPTION_QUERY = '[role="option"], .dropdown-item';
+  var CLICKABLE_QUERY = [
+    "button",
+    "a",
+    'input[type="submit"]',
+    'input[type="button"]',
+    '[role="button"]',
+    '[role="checkbox"]',
+    '[role="switch"]',
+    '[role="radio"]',
+    '[role="option"]',
+    '[role="menuitem"]',
+    ".ant-btn",
+    ".el-button",
+    ".arco-btn",
+    ".t-button",
+    ".n-button",
+    ".ivu-btn",
+    ".v-btn",
+    ".MuiButton-root",
+    ".p-button",
+    ".semi-button",
+    "label"
+  ].join(", ");
+  var BUTTON_ONLY_QUERY = [
+    "button",
+    "a",
+    'input[type="submit"]',
+    'input[type="button"]',
+    '[role="button"]',
+    ".ant-btn",
+    ".el-button",
+    ".arco-btn",
+    ".t-button",
+    ".n-button",
+    ".ivu-btn",
+    ".v-btn",
+    ".MuiButton-root",
+    ".p-button",
+    ".semi-button"
+  ].join(", ");
+  var FORM_CONTROL_QUERY = [
+    'input:not([type="hidden"]):not([type="submit"]):not([type="button"])',
+    "textarea",
+    "select",
+    '[contenteditable="true"]',
+    '[role="combobox"]',
+    '[role="switch"]',
+    '[aria-haspopup="listbox"]',
+    ".el-select__wrapper",
+    ".ant-select-selector",
+    ".arco-select-view",
+    ".t-select__wrap",
+    ".n-base-selection",
+    ".ivu-select-selection",
+    ".v-select .v-field",
+    ".MuiSelect-select",
+    ".p-select",
+    ".p-dropdown",
+    ".semi-select",
+    "mat-select",
+    "nz-select"
+  ].join(", ");
+  var FORM_CONTAINER_QUERY = [
+    ".ant-form-item",
+    ".el-form-item",
+    ".arco-form-item",
+    ".t-form__item",
+    ".n-form-item",
+    ".ivu-form-item",
+    ".v-input",
+    ".MuiFormControl-root",
+    ".p-field",
+    ".chakra-form-control",
+    ".semi-form-field",
+    "mat-form-field",
+    "nz-form-item",
+    ".form-group",
+    ".field",
+    "tr",
+    "li",
+    "dl"
+  ].join(", ");
+  var CUSTOM_SELECT_TRIGGER_QUERY = [
+    ".el-select__wrapper",
+    ".el-select",
+    "mat-select",
+    "nz-select",
+    ".ant-select-selector",
+    ".ant-select",
+    ".arco-select-view",
+    ".arco-select",
+    ".t-select__wrap",
+    ".t-select",
+    ".n-base-selection",
+    ".ivu-select-selection",
+    ".v-select .v-field",
+    ".MuiSelect-select",
+    ".p-select",
+    ".p-dropdown",
+    ".semi-select",
+    '[role="combobox"]',
+    '[aria-haspopup="listbox"]'
+  ].join(", ");
+  var SPECIFIC_OPTION_QUERY = [
+    ".el-select-dropdown__item",
+    ".ant-select-item-option",
+    "nz-option-item",
+    "mat-option",
+    ".arco-select-option",
+    ".t-select-option",
+    ".n-base-select-option",
+    ".ivu-select-item",
+    ".v-list-item",
+    ".MuiMenuItem-root",
+    ".p-select-option",
+    ".p-dropdown-item",
+    ".semi-select-option"
+  ].join(", ");
+  var GENERIC_OPTION_QUERY = '[role="option"], [data-radix-collection-item], .dropdown-item';
+  var HIDDEN_DROPDOWN_ANCESTORS = '.ant-select-dropdown-hidden, .el-select-dropdown[style*="display: none"], [aria-hidden="true"]';
   function normalizeCjkSpaces(str) {
     return String(str || "").replace(/\s+/g, " ").trim().replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1");
   }
@@ -410,43 +525,58 @@
     const rect = el.getBoundingClientRect();
     return rect.width > 0 || rect.height > 0;
   }
-  function getSearchDocs(rootDoc = document, out = []) {
-    out.push(rootDoc);
-    const frames = rootDoc.querySelectorAll("iframe");
+  function collectRoots(root, out, maxRoots = 400) {
+    if (!root || out.length >= maxRoots || out.includes(root)) return;
+    out.push(root);
+    const frames = root.querySelectorAll?.("iframe") || [];
     for (const frame of frames) {
+      if (out.length >= maxRoots) break;
       try {
-        const childDoc = frame.contentDocument;
-        if (childDoc && !out.includes(childDoc)) {
-          getSearchDocs(childDoc, out);
-        }
+        if (frame.contentDocument) collectRoots(frame.contentDocument, out, maxRoots);
       } catch {
       }
     }
+    const walkerRoot = root.body || root;
+    if (walkerRoot && typeof walkerRoot.querySelectorAll === "function") {
+      const all = walkerRoot.querySelectorAll("*");
+      for (let i = 0; i < all.length && out.length < maxRoots; i++) {
+        const el = all[i];
+        if (!el.shadowRoot) continue;
+        if (el.tagName.endsWith("-ICON")) continue;
+        collectRoots(el.shadowRoot, out, maxRoots);
+      }
+    }
+  }
+  function getSearchRoots() {
+    const out = [];
+    collectRoots(document, out);
     return out;
   }
   function getLabelText(el) {
     const raw = (el.textContent || el.value || el.getAttribute?.("aria-label") || "").replace(/\s+/g, " ").trim();
     return normalizeCjkSpaces(raw);
   }
-  function queryByPlaceholder(doc, keyword, exactOnly = false) {
+  function queryByPlaceholder(root, keyword, exactOnly = false) {
     const lower = keyword.toLowerCase();
-    const candidates = Array.from(doc.querySelectorAll("input[placeholder], textarea[placeholder]")).filter(isVisible);
+    const candidates = Array.from(root.querySelectorAll("input[placeholder], textarea[placeholder]")).filter(isVisible);
     const exact = candidates.find((el) => (el.getAttribute("placeholder") || "").trim().toLowerCase() === lower);
     if (exact) return exact;
     if (exactOnly) return null;
     return candidates.find((el) => (el.getAttribute("placeholder") || "").toLowerCase().includes(lower)) || null;
   }
-  function queryAfterLabel(doc, keyword, exactOnly = false) {
+  function queryAfterLabel(root, keyword, exactOnly = false) {
     const lower = keyword.toLowerCase();
     const norm = (t) => t.replace(/[:：*]+$/, "").trim().toLowerCase();
-    const labels = Array.from(doc.querySelectorAll("label")).filter(isVisible);
+    const labels = Array.from(root.querySelectorAll("label")).filter(
+      (lb) => isVisible(lb) && !lb.closest('nav, aside, [role="navigation"]')
+    );
     const matchLabel = (pred) => labels.find((lb) => pred(getLabelText(lb)));
     const matchedLabel = matchLabel((t) => norm(t) === lower) || (!exactOnly ? matchLabel((t) => t.toLowerCase().includes(lower)) : null);
     if (matchedLabel) {
       if (matchedLabel.control && isVisible(matchedLabel.control)) return matchedLabel.control;
       const forId = matchedLabel.getAttribute("for");
-      if (forId) {
-        const byId = doc.getElementById(forId);
+      if (forId && typeof root.getElementById === "function") {
+        const byId = root.getElementById(forId);
         if (byId && isVisible(byId)) return byId;
       }
       const inner = matchedLabel.querySelector(FORM_CONTROL_QUERY);
@@ -458,7 +588,7 @@
       return 1;
     };
     const titleCandidates = Array.from(
-      doc.querySelectorAll("label, mat-label, nz-form-label, th, td, dt, span, div, p, h1, h2, h3, h4, h5, h6")
+      root.querySelectorAll("label, mat-label, nz-form-label, th, td, dt, span, div, p, h1, h2, h3, h4, h5, h6")
     ).filter(
       (el) => isVisible(el) && !el.matches(FORM_CONTROL_QUERY) && !el.closest('nav, aside, a, button, [role="navigation"]')
     ).map((el) => ({ el, text: getLabelText(el), prio: labelPriority(el) })).filter(({ text }) => {
@@ -466,7 +596,7 @@
       return exactOnly ? norm(text) === lower : text.toLowerCase().includes(lower);
     }).sort((a, b) => a.prio - b.prio || a.text.length - b.text.length);
     for (const { el } of titleCandidates) {
-      const container = el.closest(".ant-form-item, .el-form-item, mat-form-field, nz-form-item, .form-group, .field, tr, li, dl") || el.parentElement;
+      const container = el.closest(FORM_CONTAINER_QUERY) || el.parentElement;
       if (container) {
         const controls = Array.from(container.querySelectorAll(FORM_CONTROL_QUERY)).filter(isVisible);
         const after = controls.find(
@@ -475,7 +605,7 @@
         if (after) return after;
         if (controls.length > 0) return controls[0];
       }
-      const allControls = Array.from(doc.querySelectorAll(FORM_CONTROL_QUERY)).filter(isVisible);
+      const allControls = Array.from(root.querySelectorAll(FORM_CONTROL_QUERY)).filter(isVisible);
       const nextInDoc = allControls.find(
         (ctrl) => (el.compareDocumentPosition(ctrl) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
       );
@@ -483,19 +613,19 @@
     }
     return null;
   }
-  function queryByButtonText(doc, keyword, exactOnly) {
+  function queryByButtonText(root, keyword, exactOnly) {
     const target = normalizeCjkSpaces(keyword);
-    const candidates = Array.from(doc.querySelectorAll(CLICKABLE_QUERY)).filter(isVisible);
+    const candidates = Array.from(root.querySelectorAll(CLICKABLE_QUERY)).filter(isVisible);
     const exact = candidates.find((el) => getLabelText(el) === target);
     if (exact) return exact;
     if (exactOnly) return null;
     return candidates.find((el) => getLabelText(el).includes(target)) || null;
   }
-  function queryParentTextButton(doc, raw, exactOnly = false) {
+  function queryParentTextButton(root, raw, exactOnly = false) {
     if (raw.includes(">>")) {
       const [parentText, btnText] = raw.split(">>").map((s) => normalizeCjkSpaces(s));
       if (parentText) {
-        const containers = Array.from(doc.querySelectorAll("dialog, section, article, tr, li, div, form")).filter((el) => isVisible(el) && getLabelText(el).includes(parentText)).sort((a, b) => getLabelText(a).length - getLabelText(b).length);
+        const containers = Array.from(root.querySelectorAll("dialog, section, article, tr, li, div, form")).filter((el) => isVisible(el) && getLabelText(el).includes(parentText)).sort((a, b) => getLabelText(a).length - getLabelText(b).length);
         for (const box of containers) {
           const btns = Array.from(box.querySelectorAll(BUTTON_ONLY_QUERY)).filter(isVisible);
           if (btns.length === 0) continue;
@@ -510,7 +640,7 @@
       return null;
     }
     const target = normalizeCjkSpaces(raw);
-    const allEls = Array.from(doc.querySelectorAll("*")).filter((el) => {
+    const allEls = Array.from(root.querySelectorAll("*")).filter((el) => {
       if (!isVisible(el)) return false;
       const t = getLabelText(el);
       return exactOnly ? t === target : t.includes(target);
@@ -527,22 +657,24 @@
     }
     return null;
   }
-  function queryInDoc(doc, raw, mode, exactOnly = false) {
+  function queryInRoot(root, raw, mode, exactOnly = false) {
     switch (mode) {
       case SelectorMode.PLACEHOLDER:
-        return queryByPlaceholder(doc, raw, exactOnly);
+        return queryByPlaceholder(root, raw, exactOnly);
       case SelectorMode.LABEL_AFTER:
-        return queryAfterLabel(doc, raw, exactOnly);
+        return queryAfterLabel(root, raw, exactOnly);
       case SelectorMode.TEXT_EXACT:
-        return queryByButtonText(doc, raw, true);
+        return queryByButtonText(root, raw, true);
       case SelectorMode.TEXT_CONTAINS:
       case SelectorMode.TEXT:
-        return queryByButtonText(doc, raw, exactOnly);
+        return queryByButtonText(root, raw, exactOnly);
       case SelectorMode.PARENT_TEXT_BUTTON:
-        return queryParentTextButton(doc, raw, exactOnly);
+        return queryParentTextButton(root, raw, exactOnly);
       case SelectorMode.XPATH: {
+        const ownerDoc = root.nodeType === 9 ? root : root.ownerDocument;
+        if (!ownerDoc || typeof ownerDoc.evaluate !== "function") return null;
         try {
-          const snap = doc.evaluate(raw, doc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+          const snap = ownerDoc.evaluate(raw, root, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
           let fallback = null;
           for (let i = 0; i < snap.snapshotLength; i++) {
             const node = snap.snapshotItem(i);
@@ -559,7 +691,7 @@
       case SelectorMode.CSS:
       default: {
         try {
-          const all = Array.from(doc.querySelectorAll(raw));
+          const all = Array.from(root.querySelectorAll(raw));
           if (all.length === 0) return null;
           return all.find(isVisible) || all[0];
         } catch {
@@ -571,8 +703,8 @@
   function queryTarget(selector, mode = SelectorMode.CSS, exactOnly = false) {
     const raw = String(selector || "").trim();
     if (!raw) return null;
-    for (const doc of getSearchDocs(document)) {
-      const found = queryInDoc(doc, raw, mode, exactOnly);
+    for (const root of getSearchRoots()) {
+      const found = queryInRoot(root, raw, mode, exactOnly);
       if (found) return found;
     }
     return null;
@@ -613,21 +745,28 @@
     const mode = sel.startsWith("/") || sel.startsWith("(") ? SelectorMode.XPATH : SelectorMode.CSS;
     const target = sel ? queryTarget(sel, mode) : null;
     const expected = resolveValue(when.value || "", variables);
+    const isTargetChecked = (el) => {
+      if (!el) return false;
+      if ("checked" in el) return Boolean(el.checked);
+      if (el.getAttribute("aria-checked") === "true") return true;
+      const inner = el.querySelector?.('input[type="checkbox"], input[type="radio"]');
+      return Boolean(inner?.checked);
+    };
     switch (when.type) {
       case ConditionType.EXISTS:
         return Boolean(target && isVisible(target));
       case ConditionType.NOT_EXISTS:
         return !target || !isVisible(target);
       case ConditionType.CHECKED:
-        return Boolean(target && "checked" in target && target.checked);
+        return isTargetChecked(target);
       case ConditionType.UNCHECKED:
-        return Boolean(target && "checked" in target && !target.checked);
+        return Boolean(target) && !isTargetChecked(target);
       case ConditionType.VALUE_EQUALS:
-        return Boolean(target && String(target.value ?? "") === expected);
+        return Boolean(target && String(target.value ?? getLabelText(target)) === expected);
       case ConditionType.VALUE_CONTAINS:
-        return Boolean(target && String(target.value ?? "").includes(expected));
+        return Boolean(target && String(target.value ?? getLabelText(target)).includes(expected));
       case ConditionType.TEXT_CONTAINS:
-        return Boolean(target && (target.textContent || "").includes(expected));
+        return Boolean(target && getLabelText(target).includes(expected));
       default:
         return true;
     }
@@ -646,19 +785,18 @@
     el.focus?.();
     if (el.isContentEditable) {
       el.textContent = value;
-      el.dispatchEvent(new InputEvent("input", { bubbles: true, data: value }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: value }));
+      el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
       el.blur?.();
       return;
     }
     setNativeValue(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: value }));
+    el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
     el.blur?.();
   }
   async function selectOption(el, targetValue) {
     const win = el.ownerDocument?.defaultView || window;
-    const doc = el.ownerDocument || document;
     const target = normalizeCjkSpaces(targetValue);
     if (el instanceof win.HTMLSelectElement) {
       const opts = Array.from(el.options);
@@ -667,32 +805,34 @@
         throw new Error(`\u672A\u627E\u5230\u5339\u914D\u9009\u9879\uFF1A${targetValue}`);
       }
       setNativeValue(el, matched.value);
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
+      el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
       return;
     }
-    const isReactAntSelect = Boolean(el.closest(".ant-select")) && !el.closest("nz-select");
-    const trigger = el.closest(
-      '.el-select__wrapper, .el-select, mat-select, nz-select, .ant-select-selector, .ant-select, .arco-select, [role="combobox"]'
-    ) || el;
+    const isMousedownToggle = Boolean(el.closest(".ant-select")) && !el.closest("nz-select") || Boolean(el.closest(".MuiSelect-select"));
+    const trigger = el.closest(CUSTOM_SELECT_TRIGGER_QUERY) || el;
     trigger.scrollIntoView?.({ block: "center", behavior: "instant" });
-    if (isReactAntSelect) {
-      trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    if (isMousedownToggle) {
+      trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, composed: true, button: 0 }));
     } else {
+      trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, composed: true, button: 0 }));
       trigger.click();
     }
     const findVisibleOption = () => {
+      const roots = getSearchRoots();
       for (const q of [SPECIFIC_OPTION_QUERY, GENERIC_OPTION_QUERY]) {
-        const items = Array.from(doc.querySelectorAll(q)).filter(
-          (o) => isVisible(o) && !o.closest(".ant-select-dropdown-hidden")
-        );
-        const found = items.find((o) => getLabelText(o) === target) || items.find((o) => getLabelText(o).includes(target));
-        if (found) return found;
+        for (const root of roots) {
+          const items = Array.from(root.querySelectorAll(q)).filter(
+            (o) => isVisible(o) && !o.closest(HIDDEN_DROPDOWN_ANCESTORS)
+          );
+          const found = items.find((o) => getLabelText(o) === target) || items.find((o) => getLabelText(o).includes(target));
+          if (found) return found;
+        }
       }
       return null;
     };
     let opt = null;
-    const deadline = Date.now() + 2e3;
+    const deadline = Date.now() + 2200;
     while (Date.now() < deadline) {
       opt = findVisibleOption();
       if (opt) break;
@@ -710,10 +850,15 @@
         el.click();
         if (el.checked !== desired) {
           el.checked = desired;
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-          el.dispatchEvent(new Event("change", { bubbles: true }));
+          el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
         }
       }
+      return;
+    }
+    const ariaChecked = el.getAttribute?.("aria-checked");
+    if (ariaChecked === "true" || ariaChecked === "false") {
+      if (ariaChecked === "true" !== desired) el.click();
       return;
     }
     const inner = el.querySelector?.('input[type="checkbox"], input[type="radio"]');
@@ -728,7 +873,7 @@
     const key = keyName || "Enter";
     target.focus?.();
     for (const type of ["keydown", "keypress", "keyup"]) {
-      target.dispatchEvent(new KeyboardEvent(type, { key, code: key, bubbles: true, cancelable: true }));
+      target.dispatchEvent(new KeyboardEvent(type, { key, code: key, bubbles: true, composed: true, cancelable: true }));
     }
     if (key === "Enter" && target.form && typeof target.form.requestSubmit === "function") {
       target.form.requestSubmit();
