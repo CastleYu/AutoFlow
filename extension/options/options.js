@@ -25,6 +25,21 @@ var ActionType = class {
   static KEYPRESS = "keypress";
   static SCROLL = "scroll";
   static WAIT = "wait";
+  static SCREENSHOT = "screenshot";
+};
+var ScreenshotMode = class {
+  static VIEWPORT = "viewport";
+  static FULL_PAGE = "full_page";
+  static ELEMENT = "element";
+};
+var PlaywrightFormat = class {
+  static TS_TEST = "ts_test";
+  static NODE_SCRIPT = "node_script";
+  static PYTHON_SYNC = "python_sync";
+};
+var PlaywrightSecretMode = class {
+  static ENV = "env";
+  static INLINE = "inline";
 };
 var SelectorMode = class {
   static CSS = "css";
@@ -272,6 +287,7 @@ function normalizeStep(step = {}) {
     selector: String(step.selector ?? ""),
     value: String(step.value ?? ""),
     checked: Boolean(step.checked ?? true),
+    screenshotMode: Object.values(ScreenshotMode).includes(step.screenshotMode) ? step.screenshotMode : ScreenshotMode.VIEWPORT,
     delayMs: Number.isFinite(Number(step.delayMs)) ? Math.max(0, Number(step.delayMs)) : Limits.DEFAULT_STEP_DELAY_MS,
     waitTimeoutMs: Number.isFinite(Number(step.waitTimeoutMs)) ? Math.max(200, Number(step.waitTimeoutMs)) : Limits.DEFAULT_WAIT_MS,
     repeatCount: Number.isFinite(Number(step.repeatCount)) ? Math.min(50, Math.max(1, Math.floor(Number(step.repeatCount)))) : 1,
@@ -321,7 +337,12 @@ function normalizeRule(rule = {}) {
     updatedAt: rule.updatedAt || (/* @__PURE__ */ new Date()).toISOString()
   };
 }
-var OPTIONAL_SELECTOR_ACTIONS = /* @__PURE__ */ new Set([ActionType.WAIT, ActionType.SCROLL, ActionType.KEYPRESS]);
+var OPTIONAL_SELECTOR_ACTIONS = /* @__PURE__ */ new Set([
+  ActionType.WAIT,
+  ActionType.SCROLL,
+  ActionType.KEYPRESS,
+  ActionType.SCREENSHOT
+]);
 function validateRule(rule) {
   const errors = [];
   if (!rule.name?.trim()) errors.push("\u89C4\u5219\u540D\u79F0\u4E0D\u80FD\u4E3A\u7A7A");
@@ -345,7 +366,8 @@ function validateRule(rule) {
     errors.push("\u81F3\u5C11\u9700\u8981\u6DFB\u52A0\u4E00\u4E2A\u6267\u884C\u6B65\u9AA4");
   } else {
     rule.steps.forEach((step, idx) => {
-      if (!OPTIONAL_SELECTOR_ACTIONS.has(step.action) && !step.selector?.trim()) {
+      const needsElementSelector = !OPTIONAL_SELECTOR_ACTIONS.has(step.action) || step.action === ActionType.SCREENSHOT && step.screenshotMode === ScreenshotMode.ELEMENT;
+      if (needsElementSelector && !step.selector?.trim()) {
         errors.push(`\u7B2C ${idx + 1} \u6B65\u7F3A\u5C11\u76EE\u6807\u9009\u62E9\u5668\u6216\u5173\u952E\u5B57`);
       }
       if (step.selectorMode === SelectorMode.XPATH && step.selector?.trim()) {
@@ -540,6 +562,1031 @@ function createScenarioTemplates() {
   ];
 }
 
+// src/shared/playwright-exporter.js
+var BTN_SELECTOR = [
+  "button",
+  "a",
+  'input[type="submit"]',
+  'input[type="button"]',
+  '[role="button"]',
+  ".ant-btn",
+  ".el-button",
+  ".arco-btn",
+  ".t-button",
+  ".n-button",
+  ".ivu-btn",
+  ".v-btn",
+  ".MuiButton-root",
+  ".p-button",
+  ".semi-button"
+].join(", ");
+var FORM_CONTROL_SELECTOR = [
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"])',
+  "textarea",
+  "select",
+  '[contenteditable="true"]',
+  '[role="combobox"]',
+  '[role="switch"]',
+  '[aria-haspopup="listbox"]',
+  ".el-select__wrapper",
+  ".ant-select-selector",
+  ".arco-select-view",
+  ".t-select__wrap",
+  ".n-base-selection",
+  ".ivu-select-selection",
+  ".v-select .v-field",
+  ".MuiSelect-select",
+  ".p-select",
+  ".p-dropdown",
+  ".semi-select",
+  "mat-select",
+  "nz-select"
+].join(", ");
+var FORM_CONTAINER_SELECTOR = [
+  ".ant-form-item",
+  ".el-form-item",
+  ".arco-form-item",
+  ".t-form__item",
+  ".n-form-item",
+  ".ivu-form-item",
+  ".v-input",
+  ".MuiFormControl-root",
+  ".p-field",
+  ".chakra-form-control",
+  ".semi-form-field",
+  "mat-form-field",
+  "nz-form-item",
+  ".form-group",
+  ".field",
+  "tr",
+  "li",
+  "dl"
+].join(", ");
+var OPTION_SPECIFIC_SELECTOR = [
+  ".el-select-dropdown__item",
+  ".ant-select-item-option",
+  "nz-option-item",
+  "mat-option",
+  ".arco-select-option",
+  ".t-select-option",
+  ".n-base-select-option",
+  ".ivu-select-item",
+  ".v-list-item",
+  ".MuiMenuItem-root",
+  ".p-select-option",
+  ".p-dropdown-item",
+  ".semi-select-option"
+].join(", ");
+var OPTION_GENERIC_SELECTOR = '[role="option"], [data-radix-collection-item], .dropdown-item';
+function jsStr(value) {
+  return JSON.stringify(String(value ?? ""));
+}
+function pyStr(value) {
+  return JSON.stringify(String(value ?? ""));
+}
+function escapeRegexChars(str) {
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function buildCjkFlexiblePattern(text, exact) {
+  const cleaned = String(text || "").trim().replace(/\s+/g, " ");
+  const parts = Array.from(cleaned).map((ch) => escapeRegexChars(ch));
+  let body = "";
+  for (let i = 0; i < parts.length; i++) {
+    body += parts[i];
+    if (i < parts.length - 1 && /[\u4e00-\u9fff]/.test(cleaned[i]) && /[\u4e00-\u9fff]/.test(cleaned[i + 1])) {
+      body += "\\s*";
+    }
+  }
+  return exact ? `^\\s*${body}\\s*$` : body;
+}
+function toEnvKey(prefix, rawKey) {
+  const clean = String(rawKey || "VAR").trim().replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase();
+  return `${prefix}_${clean || "VALUE"}`;
+}
+function slugifyName(name) {
+  const ascii = String(name || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 42);
+  return ascii || "autoflow-script";
+}
+function inferStartUrl(rule, logs = []) {
+  const r = normalizeRule(rule);
+  if (Array.isArray(logs) && logs.length > 0) {
+    const matchedLog = logs.find((l) => l && l.ruleId === r.id && /^https?:\/\//i.test(l.url || ""));
+    if (matchedLog) return matchedLog.url;
+  }
+  const matches = getRuleUrlMatches(r);
+  for (const m of matches) {
+    const pat = String(m.pattern || "").trim();
+    if (!pat) continue;
+    if ((m.type === MatchType.EXACT || m.type === MatchType.PREFIX) && /^https?:\/\//i.test(pat)) {
+      return pat;
+    }
+    if (m.type === MatchType.IP && !pat.includes("*") && !pat.includes("/") && !pat.includes("-")) {
+      return /^https?:\/\//i.test(pat) ? pat : `http://${pat}`;
+    }
+  }
+  for (const m of matches) {
+    const pat = String(m.pattern || "").trim();
+    if (m.type === MatchType.WILDCARD && /^https?:\/\//i.test(pat) && !pat.includes("*")) {
+      return pat;
+    }
+  }
+  return "";
+}
+function suggestExportFilename(rulesInput, format = PlaywrightFormat.TS_TEST) {
+  const list = Array.isArray(rulesInput) ? rulesInput : [rulesInput];
+  const base = list.length === 1 ? slugifyName(list[0]?.name) : `autoflow-suite-${list.length}`;
+  if (format === PlaywrightFormat.PYTHON_SYNC) return `${base}.py`;
+  if (format === PlaywrightFormat.NODE_SCRIPT) return `${base}.mjs`;
+  return `${base}.spec.ts`;
+}
+function hasDynamicTokens(str) {
+  return /\{\{\s*\$(?:date|time|timestamp|rand(?::\d+)?|host|query:[^}]+)\s*\}\}/.test(String(str || ""));
+}
+function hasTemplateTokens(str) {
+  return /\{\{\s*[^}]+\s*\}\}/.test(String(str || ""));
+}
+function ensureScreenshotPath(rawValue, stepIdx) {
+  const trimmed = String(rawValue || "").trim();
+  if (!trimmed) return `autoflow-step-${stepIdx + 1}.png`;
+  return /\.(png|jpe?g)$/i.test(trimmed) ? trimmed : `${trimmed}.png`;
+}
+function describeStep(step, idx) {
+  const labels = {
+    [ActionType.INPUT]: "\u8F93\u5165",
+    [ActionType.CLICK]: "\u70B9\u51FB",
+    [ActionType.CHECK]: step.checked ? "\u52FE\u9009" : "\u53D6\u6D88\u52FE\u9009",
+    [ActionType.SELECT]: "\u9009\u62E9\u4E0B\u62C9",
+    [ActionType.KEYPRESS]: "\u6309\u952E",
+    [ActionType.SCROLL]: "\u6EDA\u52A8",
+    [ActionType.WAIT]: "\u7B49\u5F85",
+    [ActionType.SCREENSHOT]: step.screenshotMode === ScreenshotMode.FULL_PAGE ? "\u957F\u622A\u56FE" : step.screenshotMode === ScreenshotMode.ELEMENT ? "\u5143\u7D20\u622A\u56FE" : "\u5C4F\u5E55\u622A\u56FE"
+  };
+  const act = labels[step.action] || step.action;
+  const target = step.selector ? ` ${step.selector}` : "";
+  return `\u6B65\u9AA4 ${idx + 1}: ${act}${target}`.trim();
+}
+function jsValueExpr(rawValue, varsVarName, helpers) {
+  const text = String(rawValue ?? "");
+  if (!hasTemplateTokens(text)) {
+    return jsStr(text);
+  }
+  if (!hasDynamicTokens(text)) {
+    const exactVar = text.match(/^\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}$/);
+    if (exactVar) {
+      return `${varsVarName}[${jsStr(exactVar[1])}] ?? ''`;
+    }
+  }
+  helpers.add("resolveTemplate");
+  return `resolveTemplate(${jsStr(text)}, ${varsVarName}, page.url())`;
+}
+function jsLocatorExpr(step, helpers) {
+  const sel = String(step.selector || "").trim();
+  const exact = Boolean(step.exactMatch || step.selectorMode === SelectorMode.TEXT_EXACT);
+  switch (step.selectorMode) {
+    case SelectorMode.XPATH:
+      return `page.locator(${jsStr(`xpath=${sel}`)})`;
+    case SelectorMode.PLACEHOLDER:
+      return `page.getByPlaceholder(${jsStr(sel)}, { exact: ${exact} }).first()`;
+    case SelectorMode.TEXT_EXACT:
+    case SelectorMode.TEXT_CONTAINS:
+    case SelectorMode.TEXT: {
+      const pattern = buildCjkFlexiblePattern(sel, exact);
+      return `page.locator(${jsStr(BTN_SELECTOR)}).filter({ hasText: new RegExp(${jsStr(pattern)}) }).first()`;
+    }
+    case SelectorMode.LABEL_AFTER:
+      helpers.add("findAfterLabel");
+      return `await findAfterLabel(page, ${jsStr(sel)}, ${exact})`;
+    case SelectorMode.PARENT_TEXT_BUTTON:
+      helpers.add("findParentButton");
+      return `await findParentButton(page, ${jsStr(sel)}, ${exact})`;
+    case SelectorMode.CSS:
+    default:
+      return `page.locator(${jsStr(sel)}).first()`;
+  }
+}
+function jsConditionExpr(when, varsVarName, helpers) {
+  if (!when || when.type === ConditionType.NONE) return null;
+  helpers.add("checkCondition");
+  const expectedExpr = jsValueExpr(when.value || "", varsVarName, helpers);
+  return `await checkCondition(page, ${jsStr(when.type)}, ${jsStr(when.selector || "")}, ${expectedExpr})`;
+}
+function buildJsStepLines(step, idx, varsVarName, helpers, opts, indent) {
+  const lines = [];
+  const pad = " ".repeat(indent);
+  const timeout = Math.max(200, Number(step.waitTimeoutMs) || 5e3);
+  const delayMs = opts.includeDelays ? Math.max(0, Number(step.delayMs) || 0) : 0;
+  const coreLines = [];
+  const cPad = " ".repeat(indent + (step.repeatCount > 1 ? 2 : 0));
+  const hasSel = Boolean(step.selector?.trim());
+  const valExpr = jsValueExpr(step.value, varsVarName, helpers);
+  if (step.action === ActionType.WAIT) {
+    if (hasSel) {
+      const loc = jsLocatorExpr(step, helpers);
+      coreLines.push(`${cPad}await (${loc}).waitFor({ state: 'visible', timeout: ${timeout} });`);
+    }
+    if (delayMs > 0) coreLines.push(`${cPad}await page.waitForTimeout(${delayMs});`);
+  } else if (step.action === ActionType.SCREENSHOT) {
+    const shotMode = step.screenshotMode || ScreenshotMode.VIEWPORT;
+    const pathVal = step.value?.trim() ? jsValueExpr(ensureScreenshotPath(step.value, idx), varsVarName, helpers) : jsStr(ensureScreenshotPath("", idx));
+    if (shotMode === ScreenshotMode.ELEMENT && hasSel) {
+      const loc = jsLocatorExpr(step, helpers);
+      const shotVar = `shotTarget${idx + 1}`;
+      coreLines.push(`${cPad}const ${shotVar} = ${loc};`);
+      coreLines.push(`${cPad}await ${shotVar}.scrollIntoViewIfNeeded({ timeout: ${timeout} });`);
+      coreLines.push(`${cPad}await ${shotVar}.screenshot({ path: ${pathVal} });`);
+    } else if (shotMode === ScreenshotMode.FULL_PAGE) {
+      if (hasSel) {
+        helpers.add("screenshotScrollable");
+        const loc = jsLocatorExpr(step, helpers);
+        coreLines.push(`${cPad}await screenshotScrollable(page, ${loc}, ${pathVal});`);
+      } else {
+        coreLines.push(`${cPad}await page.screenshot({ path: ${pathVal}, fullPage: true });`);
+      }
+    } else {
+      coreLines.push(`${cPad}await page.screenshot({ path: ${pathVal} });`);
+    }
+    if (delayMs > 0) coreLines.push(`${cPad}await page.waitForTimeout(${delayMs});`);
+  } else if (step.action === ActionType.SCROLL && !hasSel) {
+    const raw = String(step.value || "").trim().toLowerCase();
+    if (raw === "top") {
+      coreLines.push(`${cPad}await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'smooth' }));`);
+    } else if (raw === "bottom" || !raw) {
+      coreLines.push(`${cPad}await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }));`);
+    } else {
+      const px = Number.isFinite(Number(raw)) ? Number(raw) : 500;
+      coreLines.push(`${cPad}await page.evaluate(() => window.scrollBy({ top: ${px}, behavior: 'smooth' }));`);
+    }
+    if (delayMs > 0) coreLines.push(`${cPad}await page.waitForTimeout(${delayMs});`);
+  } else if (step.action === ActionType.KEYPRESS && !hasSel) {
+    coreLines.push(`${cPad}await page.keyboard.press(${valExpr} || 'Enter');`);
+    if (delayMs > 0) coreLines.push(`${cPad}await page.waitForTimeout(${delayMs});`);
+  } else {
+    const loc = jsLocatorExpr(step, helpers);
+    const tVar = `target${idx + 1}`;
+    coreLines.push(`${cPad}const ${tVar} = ${loc};`);
+    if (step.action === ActionType.INPUT) {
+      coreLines.push(`${cPad}await ${tVar}.waitFor({ state: 'visible', timeout: ${timeout} });`);
+      coreLines.push(`${cPad}await ${tVar}.fill(${valExpr});`);
+    } else if (step.action === ActionType.CLICK) {
+      coreLines.push(`${cPad}await ${tVar}.click({ timeout: ${timeout} });`);
+    } else if (step.action === ActionType.CHECK) {
+      helpers.add("setCheckedSmart");
+      coreLines.push(`${cPad}await setCheckedSmart(${tVar}, ${Boolean(step.checked)}, ${timeout});`);
+    } else if (step.action === ActionType.SELECT) {
+      helpers.add("selectOptionSmart");
+      coreLines.push(`${cPad}await selectOptionSmart(page, ${tVar}, ${valExpr}, ${timeout});`);
+    } else if (step.action === ActionType.KEYPRESS) {
+      coreLines.push(`${cPad}await ${tVar}.press(${valExpr} || 'Enter', { timeout: ${timeout} });`);
+    } else if (step.action === ActionType.SCROLL) {
+      coreLines.push(`${cPad}await ${tVar}.scrollIntoViewIfNeeded({ timeout: ${timeout} });`);
+    }
+    if (delayMs > 0) coreLines.push(`${cPad}await page.waitForTimeout(${delayMs});`);
+  }
+  let body = coreLines;
+  if (step.repeatCount > 1) {
+    body = [
+      `${pad}for (let rep = 0; rep < ${step.repeatCount}; rep++) {`,
+      ...body,
+      `${pad}}`
+    ];
+  }
+  const needsPolicy = step.retryCount && step.retryCount > 0 || step.onError === ErrorPolicy.SKIP || step.onError === ErrorPolicy.RELOAD;
+  if (needsPolicy) {
+    helpers.add("runWithPolicy");
+    const retries = Math.max(0, Number(step.retryCount) || 0);
+    const interval = Math.max(100, Number(step.retryIntervalMs) || 800);
+    const policy = step.onError || ErrorPolicy.STOP;
+    const inner = body.map((l) => `  ${l}`);
+    body = [
+      `${pad}await runWithPolicy(page, async () => {`,
+      ...inner,
+      `${pad}}, { retries: ${retries}, retryIntervalMs: ${interval}, policy: ${jsStr(policy)} });`
+    ];
+  }
+  const condExpr = jsConditionExpr(step.when, varsVarName, helpers);
+  if (condExpr) {
+    const inner = body.map((l) => `  ${l}`);
+    lines.push(`${pad}if (${condExpr}) {`);
+    lines.push(...inner);
+    lines.push(`${pad}}`);
+  } else {
+    lines.push(...body);
+  }
+  return lines;
+}
+function buildJsHelpers(helpers, isTs) {
+  if (helpers.size === 0) return "";
+  const blocks = [];
+  const pageT = isTs ? ": Page" : "";
+  const locT = isTs ? ": Locator" : "";
+  const strT = isTs ? ": string" : "";
+  const boolT = isTs ? ": boolean" : "";
+  const numT = isTs ? ": number" : "";
+  const recT = isTs ? ": Record<string, string>" : "";
+  if (helpers.has("resolveTemplate")) {
+    blocks.push(`function resolveTemplate(tpl${strT}, vars${recT}, currentUrl${strT})${isTs ? ": string" : ""} {
+  const now = new Date();
+  const pad = (n${numT}) => String(n).padStart(2, '0');
+  return String(tpl || '').replace(/\\{\\{\\s*([^}]+?)\\s*\\}\\}/g, (_, rawKey) => {
+    const k = rawKey.trim();
+    if (k === '$date') return \`\${now.getFullYear()}-\${pad(now.getMonth() + 1)}-\${pad(now.getDate())}\`;
+    if (k === '$time') return \`\${pad(now.getHours())}:\${pad(now.getMinutes())}:\${pad(now.getSeconds())}\`;
+    if (k === '$timestamp') return String(now.getTime());
+    if (k === '$rand' || k.startsWith('$rand:')) {
+      const len = k.includes(':') ? Math.min(32, Math.max(1, Number(k.split(':')[1]) || 6)) : 6;
+      const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+      return Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+    }
+    if (k === '$host') {
+      try { return new URL(currentUrl).host; } catch { return ''; }
+    }
+    if (k.startsWith('$query:')) {
+      try { return new URL(currentUrl).searchParams.get(k.slice(7)) ?? ''; } catch { return ''; }
+    }
+    return k in vars ? vars[k] : '';
+  });
+}`);
+  }
+  if (helpers.has("findAfterLabel")) {
+    blocks.push(`async function findAfterLabel(page${pageT}, labelText${strT}, exact${boolT})${isTs ? ": Promise<Locator>" : ""} {
+  const byLabel = page.getByLabel(labelText, { exact }).first();
+  if (await byLabel.count()) return byLabel;
+  const escaped = labelText.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');
+  const re = new RegExp(exact ? \`^\\\\s*\${escaped}\\\\s*[:\uFF1A*]?\\\\s*$\` : escaped);
+  const container = page.locator(${jsStr(FORM_CONTAINER_SELECTOR)}).filter({ hasText: re }).first();
+  if (await container.count()) {
+    const ctrl = container.locator(${jsStr(FORM_CONTROL_SELECTOR)}).first();
+    if (await ctrl.count()) return ctrl;
+  }
+  return page.locator(\`xpath=(//*[self::label or self::th or self::dt or self::span or self::div][contains(normalize-space(.), \${JSON.stringify(labelText)})]/following::*[self::input or self::textarea or self::select][1])\`).first();
+}`);
+  }
+  if (helpers.has("findParentButton")) {
+    blocks.push(`async function findParentButton(page${pageT}, expr${strT}, exact${boolT})${isTs ? ": Promise<Locator>" : ""} {
+  const parts = expr.split('>>').map((s) => s.trim()).filter(Boolean);
+  const containerText = parts[0] || '';
+  const btnText = parts[1] || '';
+  const esc = (s${strT}) => s.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');
+  const cRe = new RegExp(esc(containerText));
+  const container = page.locator('[role="dialog"], .ant-modal, .el-dialog, .arco-modal, dialog, section, article, .card, div').filter({ hasText: cRe }).last();
+  if (btnText) {
+    const bRe = new RegExp(exact ? \`^\\\\s*\${esc(btnText)}\\\\s*$\` : esc(btnText));
+    return container.locator(${jsStr(BTN_SELECTOR)}).filter({ hasText: bRe }).first();
+  }
+  return container.locator(${jsStr(BTN_SELECTOR)}).first();
+}`);
+  }
+  if (helpers.has("setCheckedSmart")) {
+    blocks.push(`async function setCheckedSmart(target${locT}, desired${boolT}, timeout${numT}) {
+  await target.waitFor({ state: 'visible', timeout });
+  const tag = await target.evaluate((el) => el.tagName.toLowerCase());
+  const type = await target.getAttribute('type');
+  if (tag === 'input' && (type === 'checkbox' || type === 'radio')) {
+    if (desired) await target.check({ timeout });
+    else await target.uncheck({ timeout });
+    return;
+  }
+  const aria = await target.getAttribute('aria-checked');
+  if (aria === 'true' || aria === 'false') {
+    if ((aria === 'true') !== desired) await target.click({ timeout });
+    return;
+  }
+  const inner = target.locator('input[type="checkbox"], input[type="radio"]').first();
+  if (await inner.count()) {
+    if ((await inner.isChecked()) !== desired) await target.click({ timeout });
+    return;
+  }
+  await target.click({ timeout });
+}`);
+  }
+  if (helpers.has("selectOptionSmart")) {
+    blocks.push(`async function selectOptionSmart(page${pageT}, target${locT}, value${strT}, timeout${numT}) {
+  await target.waitFor({ state: 'visible', timeout });
+  const tag = await target.evaluate((el) => el.tagName.toLowerCase());
+  if (tag === 'select') {
+    try { await target.selectOption({ label: value }, { timeout }); return; } catch {}
+    await target.selectOption(value, { timeout });
+    return;
+  }
+  const useMouseDown = await target.evaluate((el) => Boolean((el.closest('.ant-select') && !el.closest('nz-select')) || el.closest('.MuiSelect-select')));
+  if (useMouseDown) {
+    await target.dispatchEvent('mousedown', { button: 0, bubbles: true });
+  } else {
+    await target.click({ timeout });
+  }
+  const esc = value.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');
+  for (const sel of [${jsStr(OPTION_SPECIFIC_SELECTOR)}, ${jsStr(OPTION_GENERIC_SELECTOR)}]) {
+    const exactOpt = page.locator(sel).filter({ hasText: new RegExp(\`^\\\\s*\${esc}\\\\s*$\`) }).first();
+    if (await exactOpt.isVisible().catch(() => false)) { await exactOpt.click({ timeout }); return; }
+    const looseOpt = page.locator(sel).filter({ hasText: new RegExp(esc) }).first();
+    if (await looseOpt.isVisible().catch(() => false)) { await looseOpt.click({ timeout }); return; }
+  }
+  await page.locator(${jsStr(OPTION_SPECIFIC_SELECTOR)} + ', ' + ${jsStr(OPTION_GENERIC_SELECTOR)}).filter({ hasText: value }).first().click({ timeout });
+}`);
+  }
+  if (helpers.has("screenshotScrollable")) {
+    blocks.push(`async function screenshotScrollable(page${pageT}, container${locT}, filePath${strT}) {
+  const isScrollable = await container.evaluate((el) => el.scrollHeight > el.clientHeight + 4).catch(() => false);
+  if (!isScrollable) {
+    await container.screenshot({ path: filePath });
+    return;
+  }
+  const prevStyle = await container.evaluate((el) => {
+    const prev = { height: el.style.height, maxHeight: el.style.maxHeight, overflow: el.style.overflow };
+    el.style.height = \`\${el.scrollHeight}px\`;
+    el.style.maxHeight = 'none';
+    el.style.overflow = 'visible';
+    return prev;
+  });
+  try {
+    await container.screenshot({ path: filePath });
+  } finally {
+    await container.evaluate((el, p) => {
+      el.style.height = p.height;
+      el.style.maxHeight = p.maxHeight;
+      el.style.overflow = p.overflow;
+    }, prevStyle);
+  }
+}`);
+  }
+  if (helpers.has("checkCondition")) {
+    blocks.push(`async function checkCondition(page${pageT}, type${strT}, selector${strT}, expected${strT})${isTs ? ": Promise<boolean>" : ""} {
+  if (!selector) return true;
+  const loc = selector.startsWith('//') || selector.startsWith('(') ? page.locator(\`xpath=\${selector}\`).first() : page.locator(selector).first();
+  const visible = await loc.isVisible().catch(() => false);
+  if (type === 'exists') return visible;
+  if (type === 'not_exists') return !visible;
+  if (!visible) return false;
+  if (type === 'checked' || type === 'unchecked') {
+    const aria = await loc.getAttribute('aria-checked');
+    const isChk = aria === 'true' ? true : aria === 'false' ? false : await loc.isChecked().catch(() => false);
+    return type === 'checked' ? isChk : !isChk;
+  }
+  if (type === 'value_equals' || type === 'value_contains') {
+    const cur = await loc.inputValue().catch(async () => (await loc.textContent()) || '');
+    return type === 'value_equals' ? cur === expected : cur.includes(expected);
+  }
+  if (type === 'text_contains') {
+    const txt = (await loc.textContent()) || '';
+    return txt.includes(expected);
+  }
+  return true;
+}`);
+  }
+  if (helpers.has("runWithPolicy")) {
+    blocks.push(`async function runWithPolicy(page${pageT}, fn${isTs ? ": () => Promise<void>" : ""}, opts${isTs ? ": { retries: number; retryIntervalMs: number; policy: string }" : ""}) {
+  let lastErr${isTs ? ": unknown" : ""} = null;
+  for (let attempt = 0; attempt <= opts.retries; attempt++) {
+    try {
+      await fn();
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < opts.retries) await page.waitForTimeout(opts.retryIntervalMs);
+    }
+  }
+  if (opts.policy === 'skip') return;
+  if (opts.policy === 'reload') {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await fn();
+    return;
+  }
+  throw lastErr;
+}`);
+  }
+  return `
+// ---- AutoFlow Helpers ----
+${blocks.join("\n\n")}
+`;
+}
+function generateJsOrTs(rules2, opts) {
+  const isTs = opts.format === PlaywrightFormat.TS_TEST;
+  const helpers = /* @__PURE__ */ new Set();
+  const envKeys = /* @__PURE__ */ new Set();
+  const warnings = [];
+  const ruleBlocks = [];
+  rules2.forEach((rawRule, rIdx) => {
+    const rule = normalizeRule(rawRule);
+    const inferred = rules2.length === 1 && opts.startUrl?.trim() || inferStartUrl(rule, opts.logs);
+    const urlEnvKey = rules2.length === 1 ? "TARGET_URL" : `TARGET_URL_${rIdx + 1}`;
+    if (!inferred) {
+      envKeys.add(urlEnvKey);
+      warnings.push(`\u89C4\u5219\u300C${rule.name}\u300D\u7684\u7F51\u5740\u5339\u914D\u4E3A\u901A\u914D/\u7F51\u6BB5/\u6B63\u5219\uFF0C\u8BF7\u5728\u8FD0\u884C\u65F6\u8BBE\u7F6E\u73AF\u5883\u53D8\u91CF ${urlEnvKey} \u6216\u4FEE\u6539\u811A\u672C\u4E2D\u7684\u76EE\u6807\u7F51\u5740`);
+    }
+    const varsVarName = "vars";
+    const varLines = [];
+    for (const v of rule.variables) {
+      if (v.secret && opts.secretMode === PlaywrightSecretMode.ENV) {
+        const envKey = toEnvKey("AF", v.key);
+        envKeys.add(envKey);
+        varLines.push(`    ${jsStr(v.key)}: process.env.${envKey} ?? '',`);
+      } else {
+        varLines.push(`    ${jsStr(v.key)}: ${jsStr(v.value)},`);
+      }
+    }
+    const targetUrlExpr = inferred ? `process.env.${urlEnvKey} ?? ${jsStr(inferred)}` : `process.env.${urlEnvKey} ?? 'https://example.com'`;
+    const bodyIndent = isTs ? 4 : 4;
+    const stepBlocks = [];
+    rule.steps.forEach((step, sIdx) => {
+      const title = describeStep(step, sIdx);
+      if (isTs) {
+        const innerLines = buildJsStepLines(step, sIdx, varsVarName, helpers, opts, 6);
+        stepBlocks.push(`    await test.step(${jsStr(title)}, async () => {
+${innerLines.join("\n")}
+    });`);
+      } else {
+        const innerLines = buildJsStepLines(step, sIdx, varsVarName, helpers, opts, bodyIndent);
+        stepBlocks.push(`    // ${title}
+${innerLines.join("\n")}`);
+      }
+    });
+    const varsDecl = varLines.length > 0 ? `    const ${varsVarName}${isTs ? ": Record<string, string>" : ""} = {
+${varLines.join("\n")}
+    };
+` : "";
+    if (isTs) {
+      ruleBlocks.push(
+        `  test(${jsStr(rule.name)}, async ({ page }) => {
+${varsDecl}    await page.goto(${targetUrlExpr}, { waitUntil: 'domcontentloaded' });
+
+${stepBlocks.join("\n\n")}
+  });`
+      );
+    } else {
+      ruleBlocks.push(
+        `  // \u89C4\u5219\uFF1A${rule.name}
+  {
+${varsDecl}    await page.goto(${targetUrlExpr}, { waitUntil: 'domcontentloaded' });
+
+${stepBlocks.join("\n\n")}
+  }`
+      );
+    }
+  });
+  const envHeader = envKeys.size > 0 ? `// \u73AF\u5883\u53D8\u91CF\uFF1A${Array.from(envKeys).join(", ")}
+` : "";
+  const helperCode = buildJsHelpers(helpers, isTs);
+  let code = "";
+  if (isTs) {
+    const needLocator = helpers.has("findAfterLabel") || helpers.has("findParentButton") || helpers.has("setCheckedSmart") || helpers.has("selectOptionSmart") || helpers.has("screenshotScrollable");
+    const needPage = needLocator || helpers.has("checkCondition") || helpers.has("runWithPolicy");
+    const typeImports = [needPage ? "type Page" : "", needLocator ? "type Locator" : ""].filter(Boolean).join(", ");
+    const importLine = `import { test${typeImports ? `, ${typeImports}` : ""} } from '@playwright/test';`;
+    const suiteName = rules2.length === 1 ? rules2[0].name : `AutoFlow \u81EA\u52A8\u5316\u5957\u4EF6 (${rules2.length} \u6761\u89C4\u5219)`;
+    code = `// \u7531 AutoFlow \u81EA\u52A8\u751F\u6210 (${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)})
+${envHeader}${importLine}
+
+test.describe(${jsStr(suiteName)}, () => {
+${ruleBlocks.join("\n\n")}
+});
+${helperCode}`;
+  } else {
+    code = `// \u7531 AutoFlow \u81EA\u52A8\u751F\u6210 (${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)})
+${envHeader}import { chromium } from 'playwright';
+
+async function main() {
+  const browser = await chromium.launch({ headless: ${Boolean(opts.headless)} });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+
+  try {
+${ruleBlocks.join("\n\n")}
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+${helperCode}`;
+  }
+  return { code, envKeys: Array.from(envKeys), warnings };
+}
+function pyValueExpr(rawValue, helpers) {
+  const text = String(rawValue ?? "");
+  if (!hasTemplateTokens(text)) {
+    return pyStr(text);
+  }
+  if (!hasDynamicTokens(text)) {
+    const exactVar = text.match(/^\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}$/);
+    if (exactVar) {
+      return `vars_map.get(${pyStr(exactVar[1])}, "")`;
+    }
+  }
+  helpers.add("resolve_template");
+  return `resolve_template(${pyStr(text)}, vars_map, page.url)`;
+}
+function pyLocatorExpr(step, helpers) {
+  const sel = String(step.selector || "").trim();
+  const exact = Boolean(step.exactMatch || step.selectorMode === SelectorMode.TEXT_EXACT);
+  const pyBool = exact ? "True" : "False";
+  switch (step.selectorMode) {
+    case SelectorMode.XPATH:
+      return `page.locator(${pyStr(`xpath=${sel}`)})`;
+    case SelectorMode.PLACEHOLDER:
+      return `page.get_by_placeholder(${pyStr(sel)}, exact=${pyBool}).first`;
+    case SelectorMode.TEXT_EXACT:
+    case SelectorMode.TEXT_CONTAINS:
+    case SelectorMode.TEXT: {
+      helpers.add("re");
+      const pattern = buildCjkFlexiblePattern(sel, exact);
+      return `page.locator(${pyStr(BTN_SELECTOR)}).filter(has_text=re.compile(${pyStr(pattern)})).first`;
+    }
+    case SelectorMode.LABEL_AFTER:
+      helpers.add("re");
+      helpers.add("find_after_label");
+      return `find_after_label(page, ${pyStr(sel)}, ${pyBool})`;
+    case SelectorMode.PARENT_TEXT_BUTTON:
+      helpers.add("re");
+      helpers.add("find_parent_button");
+      return `find_parent_button(page, ${pyStr(sel)}, ${pyBool})`;
+    case SelectorMode.CSS:
+    default:
+      return `page.locator(${pyStr(sel)}).first`;
+  }
+}
+function buildPyStepLines(step, idx, helpers, opts, indent) {
+  const pad = " ".repeat(indent);
+  const timeout = Math.max(200, Number(step.waitTimeoutMs) || 5e3);
+  const delayMs = opts.includeDelays ? Math.max(0, Number(step.delayMs) || 0) : 0;
+  const hasSel = Boolean(step.selector?.trim());
+  const valExpr = pyValueExpr(step.value, helpers);
+  const core = [];
+  if (step.action === ActionType.WAIT) {
+    if (hasSel) {
+      const loc = pyLocatorExpr(step, helpers);
+      core.push(`(${loc}).wait_for(state="visible", timeout=${timeout})`);
+    }
+    if (delayMs > 0) core.push(`page.wait_for_timeout(${delayMs})`);
+  } else if (step.action === ActionType.SCREENSHOT) {
+    const shotMode = step.screenshotMode || ScreenshotMode.VIEWPORT;
+    const pathVal = step.value?.trim() ? pyValueExpr(ensureScreenshotPath(step.value, idx), helpers) : pyStr(ensureScreenshotPath("", idx));
+    if (shotMode === ScreenshotMode.ELEMENT && hasSel) {
+      const loc = pyLocatorExpr(step, helpers);
+      core.push(`shot_target = ${loc}`);
+      core.push(`shot_target.scroll_into_view_if_needed(timeout=${timeout})`);
+      core.push(`shot_target.screenshot(path=${pathVal})`);
+    } else if (shotMode === ScreenshotMode.FULL_PAGE) {
+      if (hasSel) {
+        helpers.add("screenshot_scrollable");
+        const loc = pyLocatorExpr(step, helpers);
+        core.push(`screenshot_scrollable(page, ${loc}, ${pathVal})`);
+      } else {
+        core.push(`page.screenshot(path=${pathVal}, full_page=True)`);
+      }
+    } else {
+      core.push(`page.screenshot(path=${pathVal})`);
+    }
+    if (delayMs > 0) core.push(`page.wait_for_timeout(${delayMs})`);
+  } else if (step.action === ActionType.SCROLL && !hasSel) {
+    const raw = String(step.value || "").trim().toLowerCase();
+    if (raw === "top") {
+      core.push(`page.evaluate("window.scrollTo({ top: 0, behavior: 'smooth' })")`);
+    } else if (raw === "bottom" || !raw) {
+      core.push(`page.evaluate("window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })")`);
+    } else {
+      const px = Number.isFinite(Number(raw)) ? Number(raw) : 500;
+      core.push(`page.evaluate("window.scrollBy({ top: ${px}, behavior: 'smooth' })")`);
+    }
+    if (delayMs > 0) core.push(`page.wait_for_timeout(${delayMs})`);
+  } else if (step.action === ActionType.KEYPRESS && !hasSel) {
+    core.push(`page.keyboard.press(${valExpr} or "Enter")`);
+    if (delayMs > 0) core.push(`page.wait_for_timeout(${delayMs})`);
+  } else {
+    const loc = pyLocatorExpr(step, helpers);
+    core.push(`target = ${loc}`);
+    if (step.action === ActionType.INPUT) {
+      core.push(`target.wait_for(state="visible", timeout=${timeout})`);
+      core.push(`target.fill(${valExpr})`);
+    } else if (step.action === ActionType.CLICK) {
+      core.push(`target.click(timeout=${timeout})`);
+    } else if (step.action === ActionType.CHECK) {
+      helpers.add("set_checked_smart");
+      core.push(`set_checked_smart(target, ${step.checked ? "True" : "False"}, ${timeout})`);
+    } else if (step.action === ActionType.SELECT) {
+      helpers.add("re");
+      helpers.add("select_option_smart");
+      core.push(`select_option_smart(page, target, ${valExpr}, ${timeout})`);
+    } else if (step.action === ActionType.KEYPRESS) {
+      core.push(`target.press(${valExpr} or "Enter", timeout=${timeout})`);
+    } else if (step.action === ActionType.SCROLL) {
+      core.push(`target.scroll_into_view_if_needed(timeout=${timeout})`);
+    }
+    if (delayMs > 0) core.push(`page.wait_for_timeout(${delayMs})`);
+  }
+  let block = core;
+  if (step.repeatCount > 1) {
+    block = [`for _ in range(${step.repeatCount}):`, ...block.map((l) => `    ${l}`)];
+  }
+  const needsPolicy = step.retryCount && step.retryCount > 0 || step.onError === ErrorPolicy.SKIP || step.onError === ErrorPolicy.RELOAD;
+  if (needsPolicy) {
+    helpers.add("run_with_policy");
+    const retries = Math.max(0, Number(step.retryCount) || 0);
+    const interval = Math.max(100, Number(step.retryIntervalMs) || 800);
+    const policy = step.onError || ErrorPolicy.STOP;
+    const fnName = `_step_${idx + 1}`;
+    block = [
+      `def ${fnName}():`,
+      ...block.map((l) => `    ${l}`),
+      `run_with_policy(page, ${fnName}, retries=${retries}, retry_interval_ms=${interval}, policy=${pyStr(policy)})`
+    ];
+  }
+  if (step.when && step.when.type !== ConditionType.NONE) {
+    helpers.add("check_condition");
+    const expExpr = pyValueExpr(step.when.value || "", helpers);
+    block = [
+      `if check_condition(page, ${pyStr(step.when.type)}, ${pyStr(step.when.selector || "")}, ${expExpr}):`,
+      ...block.map((l) => `    ${l}`)
+    ];
+  }
+  return block.map((l) => `${pad}${l}`);
+}
+function buildPyHelpers(helpers) {
+  const blocks = [];
+  if (helpers.has("resolve_template")) {
+    blocks.push(`def resolve_template(tpl: str, vars_map: dict, current_url: str) -> str:
+    now = datetime.now()
+    def _replace(match):
+        k = match.group(1).strip()
+        if k == "$date":
+            return now.strftime("%Y-%m-%d")
+        if k == "$time":
+            return now.strftime("%H:%M:%S")
+        if k == "$timestamp":
+            return str(int(now.timestamp() * 1000))
+        if k == "$rand" or k.startswith("$rand:"):
+            size = int(k.split(":")[1]) if ":" in k else 6
+            size = min(32, max(1, size))
+            return "".join(random.choices(string.ascii_lowercase + string.digits, k=size))
+        if k == "$host":
+            return urlparse(current_url).netloc
+        if k.startswith("$query:"):
+            qs = parse_qs(urlparse(current_url).query)
+            return (qs.get(k[7:]) or [""])[0]
+        return str(vars_map.get(k, ""))
+    return re.sub(r"\\{\\{\\s*([^}]+?)\\s*\\}\\}", _replace, str(tpl or ""))`);
+  }
+  if (helpers.has("find_after_label")) {
+    blocks.push(`def find_after_label(page, label_text: str, exact: bool):
+    by_label = page.get_by_label(label_text, exact=exact).first
+    if by_label.count() > 0:
+        return by_label
+    escaped = re.escape(label_text)
+    pat = re.compile(rf"^\\s*{escaped}\\s*[:\uFF1A*]?\\s*$" if exact else escaped)
+    container = page.locator(${pyStr(FORM_CONTAINER_SELECTOR)}).filter(has_text=pat).first
+    if container.count() > 0:
+        ctrl = container.locator(${pyStr(FORM_CONTROL_SELECTOR)}).first
+        if ctrl.count() > 0:
+            return ctrl
+    return page.locator(f'xpath=(//*[self::label or self::th or self::dt or self::span or self::div][contains(normalize-space(.), {json.dumps(label_text)})]/following::*[self::input or self::textarea or self::select][1])').first`);
+  }
+  if (helpers.has("find_parent_button")) {
+    blocks.push(`def find_parent_button(page, expr: str, exact: bool):
+    parts = [s.strip() for s in expr.split(">>") if s.strip()]
+    container_text = parts[0] if parts else ""
+    btn_text = parts[1] if len(parts) > 1 else ""
+    container = page.locator('[role="dialog"], .ant-modal, .el-dialog, .arco-modal, dialog, section, article, .card, div').filter(has_text=re.compile(re.escape(container_text))).last
+    if btn_text:
+        pat = re.compile(rf"^\\s*{re.escape(btn_text)}\\s*$" if exact else re.escape(btn_text))
+        return container.locator(${pyStr(BTN_SELECTOR)}).filter(has_text=pat).first
+    return container.locator(${pyStr(BTN_SELECTOR)}).first`);
+  }
+  if (helpers.has("set_checked_smart")) {
+    blocks.push(`def set_checked_smart(target, desired: bool, timeout: int):
+    target.wait_for(state="visible", timeout=timeout)
+    tag = target.evaluate("el => el.tagName.toLowerCase()")
+    input_type = target.get_attribute("type")
+    if tag == "input" and input_type in ("checkbox", "radio"):
+        if desired:
+            target.check(timeout=timeout)
+        else:
+            target.uncheck(timeout=timeout)
+        return
+    aria = target.get_attribute("aria-checked")
+    if aria in ("true", "false"):
+        if (aria == "true") != desired:
+            target.click(timeout=timeout)
+        return
+    inner = target.locator('input[type="checkbox"], input[type="radio"]').first
+    if inner.count() > 0:
+        if inner.is_checked() != desired:
+            target.click(timeout=timeout)
+        return
+    target.click(timeout=timeout)`);
+  }
+  if (helpers.has("select_option_smart")) {
+    blocks.push(`def select_option_smart(page, target, value: str, timeout: int):
+    target.wait_for(state="visible", timeout=timeout)
+    tag = target.evaluate("el => el.tagName.toLowerCase()")
+    if tag == "select":
+        try:
+            target.select_option(label=value, timeout=timeout)
+            return
+        except Exception:
+            target.select_option(value, timeout=timeout)
+            return
+    use_mousedown = target.evaluate("el => Boolean((el.closest('.ant-select') && !el.closest('nz-select')) || el.closest('.MuiSelect-select'))")
+    if use_mousedown:
+        target.dispatch_event("mousedown", {"button": 0, "bubbles": True})
+    else:
+        target.click(timeout=timeout)
+    esc = re.escape(value)
+    for sel in (${pyStr(OPTION_SPECIFIC_SELECTOR)}, ${pyStr(OPTION_GENERIC_SELECTOR)}):
+        exact_opt = page.locator(sel).filter(has_text=re.compile(rf"^\\s*{esc}\\s*$")).first
+        if exact_opt.is_visible():
+            exact_opt.click(timeout=timeout)
+            return
+        loose_opt = page.locator(sel).filter(has_text=re.compile(esc)).first
+        if loose_opt.is_visible():
+            loose_opt.click(timeout=timeout)
+            return
+    page.locator(${pyStr(`${OPTION_SPECIFIC_SELECTOR}, ${OPTION_GENERIC_SELECTOR}`)}).filter(has_text=value).first.click(timeout=timeout)`);
+  }
+  if (helpers.has("screenshot_scrollable")) {
+    blocks.push(`def screenshot_scrollable(page, container, file_path: str):
+    is_scrollable = container.evaluate("el => el.scrollHeight > el.clientHeight + 4")
+    if not is_scrollable:
+        container.screenshot(path=file_path)
+        return
+    prev_style = container.evaluate("""el => {
+        const prev = { height: el.style.height, maxHeight: el.style.maxHeight, overflow: el.style.overflow };
+        el.style.height = el.scrollHeight + 'px';
+        el.style.maxHeight = 'none';
+        el.style.overflow = 'visible';
+        return prev;
+    }""")
+    try:
+        container.screenshot(path=file_path)
+    finally:
+        container.evaluate("""(el, p) => {
+            el.style.height = p.height;
+            el.style.maxHeight = p.maxHeight;
+            el.style.overflow = p.overflow;
+        }""", prev_style)`);
+  }
+  if (helpers.has("check_condition")) {
+    blocks.push(`def check_condition(page, cond_type: str, selector: str, expected: str) -> bool:
+    if not selector:
+        return True
+    loc = page.locator(f"xpath={selector}").first if selector.startswith(("//", "(")) else page.locator(selector).first
+    visible = loc.is_visible()
+    if cond_type == "exists":
+        return visible
+    if cond_type == "not_exists":
+        return not visible
+    if not visible:
+        return False
+    if cond_type in ("checked", "unchecked"):
+        aria = loc.get_attribute("aria-checked")
+        is_chk = (aria == "true") if aria in ("true", "false") else loc.is_checked()
+        return is_chk if cond_type == "checked" else (not is_chk)
+    if cond_type in ("value_equals", "value_contains"):
+        try:
+            cur = loc.input_value()
+        except Exception:
+            cur = loc.text_content() or ""
+        return cur == expected if cond_type == "value_equals" else expected in cur
+    if cond_type == "text_contains":
+        return expected in (loc.text_content() or "")
+    return True`);
+  }
+  if (helpers.has("run_with_policy")) {
+    blocks.push(`def run_with_policy(page, fn, retries: int = 0, retry_interval_ms: int = 800, policy: str = "stop"):
+    last_err = None
+    for attempt in range(retries + 1):
+        try:
+            fn()
+            return
+        except Exception as err:
+            last_err = err
+            if attempt < retries:
+                page.wait_for_timeout(retry_interval_ms)
+    if policy == "skip":
+        return
+    if policy == "reload":
+        page.reload(wait_until="domcontentloaded")
+        fn()
+        return
+    raise last_err`);
+  }
+  return blocks.length > 0 ? `
+# ---- AutoFlow Helpers ----
+${blocks.join("\n\n\n")}
+` : "";
+}
+function generatePython(rules2, opts) {
+  const helpers = /* @__PURE__ */ new Set();
+  const envKeys = /* @__PURE__ */ new Set();
+  const warnings = [];
+  const fnDefs = [];
+  const fnCalls = [];
+  rules2.forEach((rawRule, rIdx) => {
+    const rule = normalizeRule(rawRule);
+    const inferred = rules2.length === 1 && opts.startUrl?.trim() || inferStartUrl(rule, opts.logs);
+    const urlEnvKey = rules2.length === 1 ? "TARGET_URL" : `TARGET_URL_${rIdx + 1}`;
+    if (!inferred) {
+      envKeys.add(urlEnvKey);
+      warnings.push(`\u89C4\u5219\u300C${rule.name}\u300D\u7684\u7F51\u5740\u5339\u914D\u4E3A\u901A\u914D/\u7F51\u6BB5/\u6B63\u5219\uFF0C\u8BF7\u5728\u8FD0\u884C\u65F6\u8BBE\u7F6E\u73AF\u5883\u53D8\u91CF ${urlEnvKey} \u6216\u4FEE\u6539\u811A\u672C\u4E2D\u7684\u76EE\u6807\u7F51\u5740`);
+    }
+    const varEntries = [];
+    for (const v of rule.variables) {
+      if (v.secret && opts.secretMode === PlaywrightSecretMode.ENV) {
+        const envKey = toEnvKey("AF", v.key);
+        envKeys.add(envKey);
+        varEntries.push(`        ${pyStr(v.key)}: os.getenv(${pyStr(envKey)}, ""),`);
+      } else {
+        varEntries.push(`        ${pyStr(v.key)}: ${pyStr(v.value)},`);
+      }
+    }
+    const urlExpr = inferred ? `os.getenv(${pyStr(urlEnvKey)}, ${pyStr(inferred)})` : `os.getenv(${pyStr(urlEnvKey)}, "https://example.com")`;
+    const stepBlocks = [];
+    rule.steps.forEach((step, sIdx) => {
+      const title = describeStep(step, sIdx);
+      const lines = buildPyStepLines(step, sIdx, helpers, opts, 4);
+      stepBlocks.push(`    # ${title}
+${lines.join("\n")}`);
+    });
+    const fnName = `run_rule_${rIdx + 1}`;
+    const varsDecl = varEntries.length > 0 ? `    vars_map = {
+${varEntries.join("\n")}
+    }
+` : "    vars_map = {}\n";
+    fnDefs.push(
+      `def ${fnName}(page):
+    """${rule.name.replace(/"""/g, "'''")}"""
+${varsDecl}    page.goto(${urlExpr}, wait_until="domcontentloaded")
+
+${stepBlocks.join("\n\n") || "    pass"}`
+    );
+    fnCalls.push(`            ${fnName}(page)`);
+  });
+  const stdImports = ["import os"];
+  if (helpers.has("re") || helpers.has("resolve_template")) stdImports.push("import re");
+  if (helpers.has("find_after_label")) stdImports.push("import json");
+  if (helpers.has("resolve_template")) {
+    stdImports.push("import random", "import string", "from datetime import datetime", "from urllib.parse import parse_qs, urlparse");
+  }
+  const envHeader = envKeys.size > 0 ? `# \u73AF\u5883\u53D8\u91CF\uFF1A${Array.from(envKeys).join(", ")}
+` : "";
+  const helperCode = buildPyHelpers(helpers);
+  const code = `# \u7531 AutoFlow \u81EA\u52A8\u751F\u6210 (${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)})
+${envHeader}${stdImports.join("\n")}
+from playwright.sync_api import sync_playwright
+${helperCode}
+
+${fnDefs.join("\n\n\n")}
+
+
+def main():
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=${opts.headless ? "True" : "False"})
+        context = browser.new_context()
+        page = context.new_page()
+        try:
+${fnCalls.join("\n")}
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()
+`;
+  return { code, envKeys: Array.from(envKeys), warnings };
+}
+function generatePlaywrightScript(rulesInput, options = {}) {
+  const list = (Array.isArray(rulesInput) ? rulesInput : [rulesInput]).filter(Boolean);
+  if (list.length === 0) {
+    throw new Error("\u81F3\u5C11\u9700\u8981\u4E00\u6761\u89C4\u5219\u624D\u80FD\u5BFC\u51FA Playwright \u811A\u672C");
+  }
+  const opts = {
+    format: Object.values(PlaywrightFormat).includes(options.format) ? options.format : PlaywrightFormat.TS_TEST,
+    secretMode: Object.values(PlaywrightSecretMode).includes(options.secretMode) ? options.secretMode : PlaywrightSecretMode.ENV,
+    startUrl: String(options.startUrl || "").trim(),
+    logs: Array.isArray(options.logs) ? options.logs : [],
+    headless: Boolean(options.headless ?? false),
+    includeDelays: options.includeDelays !== false
+  };
+  const result = opts.format === PlaywrightFormat.PYTHON_SYNC ? generatePython(list, opts) : generateJsOrTs(list, opts);
+  const filename = suggestExportFilename(list, opts.format);
+  let runCommand = "";
+  if (opts.format === PlaywrightFormat.TS_TEST) {
+    runCommand = `npx playwright test ${filename} --headed`;
+  } else if (opts.format === PlaywrightFormat.NODE_SCRIPT) {
+    runCommand = `node ${filename}`;
+  } else {
+    runCommand = `python ${filename}`;
+  }
+  return {
+    code: result.code,
+    filename,
+    runCommand,
+    envKeys: result.envKeys,
+    warnings: result.warnings
+  };
+}
+
 // src/shared/storage.js
 var DEFAULT_SETTINGS = Object.freeze({
   globalEnabled: true,
@@ -620,7 +1667,9 @@ var PATHS = {
   sparkles: "M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z",
   refresh: "M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0 1 14.8-3.4L23 10M1 14l4.7 4.4A9 9 0 0 0 20.5 15",
   download: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3",
-  upload: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"
+  upload: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12",
+  camera: "M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+  terminal: "M4 17l6-6-6-6M12 19h8"
 };
 function icon(name, size = 14, strokeWidth = 1.9) {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -919,6 +1968,8 @@ var elStats = document.getElementById("header-stats");
 var elSearch = document.getElementById("search-rules");
 var elFilterGroup = document.getElementById("filter-group");
 var elExportGroup = document.getElementById("export-group");
+var elPwSuiteGroup = document.getElementById("pw-suite-group");
+var elPwDialog = document.getElementById("pw-dialog");
 var elEditorEmpty = document.getElementById("editor-empty");
 var elForm = document.getElementById("rule-form");
 var elErrors = document.getElementById("form-errors");
@@ -957,7 +2008,13 @@ var ACTION_ITEMS = [
   { value: ActionType.SELECT, label: "\u4E0B\u62C9", desc: "\u6309\u9009\u9879\u503C\u6216\u6587\u5B57\u81EA\u52A8\u9009\u62E9\u4E0B\u62C9\u6846", icon: "list" },
   { value: ActionType.WAIT, label: "\u7B49\u5F85", desc: "\u7B49\u5F85\u76EE\u6807\u5143\u7D20\u51FA\u73B0\uFF08\u586B\u6700\u5927\u8D85\u65F6\u6BEB\u79D2\uFF09", icon: "clock" },
   { value: ActionType.KEYPRESS, label: "\u6309\u952E", desc: "\u6A21\u62DF\u952E\u76D8\u6309\u952E\uFF0C\u5982 Enter \u81EA\u52A8\u63D0\u4EA4", icon: "keyboard" },
-  { value: ActionType.SCROLL, label: "\u6EDA\u52A8", desc: "\u6EDA\u52A8\u5230\u76EE\u6807\u5143\u7D20\uFF0C\u6216\u586B bottom / top", icon: "scroll" }
+  { value: ActionType.SCROLL, label: "\u6EDA\u52A8", desc: "\u6EDA\u52A8\u5230\u76EE\u6807\u5143\u7D20\uFF0C\u6216\u586B bottom / top", icon: "scroll" },
+  { value: ActionType.SCREENSHOT, label: "\u622A\u5C4F", desc: "\u622A\u53D6\u5F53\u524D\u53EF\u89C6\u533A\u57DF\u3001\u6307\u5B9A\u5143\u7D20\u6216\u6574\u9875/\u5BB9\u5668\u957F\u622A\u56FE", icon: "camera" }
+];
+var SCREENSHOT_MODE_ITEMS = [
+  { value: ScreenshotMode.VIEWPORT, label: "\u53EF\u89C6\u533A\u57DF", desc: "\u622A\u53D6\u5F53\u524D\u7A97\u53E3\u53EF\u89C1\u753B\u9762\uFF08\u65E0\u9700\u586B\u9009\u62E9\u5668\uFF09", icon: "camera" },
+  { value: ScreenshotMode.FULL_PAGE, label: "\u6EDA\u52A8\u957F\u56FE", desc: "\u81EA\u52A8\u6EDA\u52A8\u62FC\u63A5\u6574\u9875\u957F\u56FE\uFF1B\u82E5\u586B\u4E86\u5BB9\u5668\u9009\u62E9\u5668\u5219\u622A\u53D6\u8BE5\u6EDA\u52A8\u533A\u57DF", icon: "scroll" },
+  { value: ScreenshotMode.ELEMENT, label: "\u6307\u5B9A\u5143\u7D20", desc: "\u4EC5\u88C1\u5207\u622A\u53D6\u5DE6\u4FA7\u9009\u62E9\u5668\u547D\u4E2D\u7684\u76EE\u6807\u5143\u7D20\u533A\u57DF", icon: "crosshair" }
 ];
 var TRIGGER_ITEMS = [
   { value: TriggerMode.AUTO, label: "\u81EA\u52A8\u89E6\u53D1", desc: "\u6253\u5F00\u5339\u914D\u7F51\u5740\u540E\u81EA\u52A8\u6267\u884C", icon: "sparkles" },
@@ -1008,6 +2065,7 @@ function getActionTone(action) {
   if (action === ActionType.CLICK) return "tone-click";
   if (action === ActionType.CHECK) return "tone-check";
   if (action === ActionType.SELECT) return "tone-select";
+  if (action === ActionType.SCREENSHOT) return "tone-shot";
   return "tone-util";
 }
 function hasStepAdvancedConfig(step) {
@@ -1016,6 +2074,8 @@ function hasStepAdvancedConfig(step) {
 function mountStaticIcons() {
   document.getElementById("btn-clone-rule").appendChild(icon("copy", 14));
   document.getElementById("btn-delete-rule").appendChild(icon("trash", 14));
+  document.getElementById("btn-export-pw").prepend(icon("terminal", 13));
+  document.getElementById("btn-pw-suite-preview").prepend(icon("terminal", 13));
   const saveBtn = document.getElementById("btn-save-rule");
   saveBtn.prepend(icon("save", 13));
   document.getElementById("btn-toggle-tester").appendChild(icon("flask", 14));
@@ -1036,7 +2096,7 @@ function updateGroupSelects() {
   const enabledCount = rules.filter((r) => r.enabled).length;
   elStats.textContent = `${enabledCount} / ${rules.length}`;
   const groups = Array.from(new Set(rules.map((r) => r.group).filter(Boolean))).sort();
-  for (const sel of [elFilterGroup, elExportGroup]) {
+  for (const sel of [elFilterGroup, elExportGroup, elPwSuiteGroup]) {
     const prev = sel.value;
     sel.textContent = "";
     const allOpt = document.createElement("option");
@@ -1342,6 +2402,31 @@ function renderActionValueControl(valArea, step) {
       step.waitTimeoutMs = Math.max(200, Number(inp.value) || 200);
     });
     valArea.prepend(inp);
+    return;
+  }
+  if (step.action === ActionType.SCREENSHOT) {
+    const shotWrap = document.createElement("div");
+    shotWrap.className = "shot-val-wrap";
+    const shotModeSelect = createCustomSelect({
+      items: SCREENSHOT_MODE_ITEMS,
+      value: step.screenshotMode || ScreenshotMode.VIEWPORT,
+      className: "val-shot-trigger",
+      tip: "\u9009\u62E9\u622A\u5C4F\u8303\u56F4\uFF1A\u5F53\u524D\u53EF\u89C6\u533A\u57DF\u3001\u6574\u9875/\u5BB9\u5668\u957F\u622A\u56FE\uFF0C\u6216\u6307\u5B9A\u5143\u7D20\u622A\u56FE",
+      onChange: (v) => {
+        step.screenshotMode = v;
+      }
+    });
+    const nameField = createTokenInput({
+      value: step.value,
+      placeholder: "\u6587\u4EF6\u540D\uFF08\u53EF\u9009\uFF0C\u5982 shot-{{$date}}.png\uFF09",
+      className: "bare",
+      getVariables: () => draftRule?.variables || [],
+      onInput: (val) => {
+        step.value = val;
+      }
+    });
+    shotWrap.append(shotModeSelect, nameField);
+    valArea.prepend(shotWrap);
     return;
   }
   const placeholder = step.action === ActionType.SELECT ? "\u4E0B\u62C9\u9009\u9879\u503C\u6216\u53EF\u89C1\u6587\u5B57" : step.action === ActionType.KEYPRESS ? "\u6309\u952E\u540D\uFF0C\u5982 Enter / Tab / Escape" : step.action === ActionType.SCROLL ? "bottom / top / \u6EDA\u52A8\u50CF\u7D20" : "\u8F93\u5165\u5185\u5BB9\u6216 {{\u53D8\u91CF}} / {{$date}}";
@@ -1847,6 +2932,124 @@ document.getElementById("btn-export-download").addEventListener("click", () => {
 document.getElementById("btn-export-copy").addEventListener("click", async () => {
   await navigator.clipboard.writeText(buildExportJson());
   notify("\u5DF2\u590D\u5236\u5230\u526A\u8D34\u677F");
+});
+var pwExportState = {
+  rules: [],
+  logs: [],
+  format: PlaywrightFormat.TS_TEST,
+  lastOutput: null
+};
+function renderPlaywrightPreview() {
+  if (!pwExportState.rules.length) return;
+  const format = pwExportState.format;
+  const secretMode = document.getElementById("pw-secret-mode").value;
+  const startUrl = document.getElementById("pw-start-url").value.trim();
+  const includeDelays = document.getElementById("pw-include-delays").checked;
+  const headless = document.getElementById("pw-headless").checked;
+  document.getElementById("pw-headless-wrap").hidden = format === PlaywrightFormat.TS_TEST;
+  document.getElementById("pw-url-wrap").hidden = pwExportState.rules.length > 1;
+  const out = generatePlaywrightScript(pwExportState.rules, {
+    format,
+    secretMode,
+    startUrl,
+    logs: pwExportState.logs,
+    includeDelays,
+    headless
+  });
+  pwExportState.lastOutput = out;
+  document.getElementById("pw-filename").textContent = out.filename;
+  const linesCount = out.code.split("\n").length;
+  document.getElementById("pw-code-meta").textContent = `${linesCount} \u884C \xB7 ${out.code.length} \u5B57\u7B26`;
+  document.getElementById("pw-code-preview").textContent = out.code;
+  document.getElementById("pw-run-cmd").textContent = out.runCommand;
+  const warnBox = document.getElementById("pw-warn-box");
+  if (out.warnings.length > 0) {
+    warnBox.textContent = out.warnings.join("\uFF1B");
+    warnBox.hidden = false;
+  } else {
+    warnBox.hidden = true;
+  }
+}
+async function openPlaywrightDialog(targetRules, presetOpts = {}) {
+  const validRules = targetRules.filter(Boolean);
+  if (validRules.length === 0) {
+    notify("\u5F53\u524D\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u89C4\u5219");
+    return;
+  }
+  const logs = await Store.getLogs();
+  pwExportState.rules = validRules;
+  pwExportState.logs = logs;
+  pwExportState.format = presetOpts.format || PlaywrightFormat.TS_TEST;
+  document.querySelectorAll("#pw-format-tabs .pw-tab").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.format === pwExportState.format);
+  });
+  if (presetOpts.secretMode) {
+    document.getElementById("pw-secret-mode").value = presetOpts.secretMode;
+  }
+  document.getElementById("pw-dialog-title").textContent = validRules.length === 1 ? `\u5BFC\u51FA Playwright \xB7 ${validRules[0].name}` : `\u5BFC\u51FA Playwright \u5957\u4EF6\uFF08\u5171 ${validRules.length} \u6761\u89C4\u5219\uFF09`;
+  document.getElementById("pw-dialog-subtitle").textContent = validRules.length === 1 ? `\u5171 ${validRules[0].steps.length} \u4E2A\u6267\u884C\u6B65\u9AA4\uFF0C\u652F\u6301 TS / Node.js / Python` : "\u6BCF\u6761\u89C4\u5219\u751F\u6210\u72EC\u7ACB\u7528\u4F8B/\u51FD\u6570\uFF0C\u652F\u6301 TS / Node.js / Python";
+  document.getElementById("pw-start-url").value = validRules.length === 1 ? inferStartUrl(validRules[0], logs) : "";
+  renderPlaywrightPreview();
+  elPwDialog.showModal();
+}
+document.getElementById("btn-export-pw").addEventListener("click", () => {
+  if (!draftRule) return;
+  const currentDraft = normalizeRule({
+    ...draftRule,
+    enabled: document.getElementById("f-enabled").checked,
+    name: document.getElementById("f-name").value,
+    group: document.getElementById("f-group").value,
+    cooldownMs: Number(document.getElementById("f-cooldown").value) || 0,
+    notes: document.getElementById("f-notes").value
+  });
+  openPlaywrightDialog([currentDraft]);
+});
+document.getElementById("btn-pw-suite-preview").addEventListener("click", () => {
+  const grp = elPwSuiteGroup.value;
+  const target = grp ? rules.filter((r) => r.group === grp) : rules;
+  openPlaywrightDialog(target, {
+    format: document.getElementById("pw-suite-format").value,
+    secretMode: document.getElementById("pw-suite-secret").value
+  });
+});
+document.querySelectorAll("#pw-format-tabs .pw-tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    pwExportState.format = btn.dataset.format;
+    document.querySelectorAll("#pw-format-tabs .pw-tab").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    renderPlaywrightPreview();
+  });
+});
+for (const id of ["pw-start-url", "pw-secret-mode", "pw-include-delays", "pw-headless"]) {
+  const evt = id === "pw-start-url" ? "input" : "change";
+  document.getElementById(id).addEventListener(evt, renderPlaywrightPreview);
+}
+document.getElementById("btn-pw-close").addEventListener("click", () => {
+  elPwDialog.close();
+});
+document.getElementById("btn-pw-copy").addEventListener("click", async () => {
+  if (!pwExportState.lastOutput) return;
+  await navigator.clipboard.writeText(pwExportState.lastOutput.code);
+  notify("Playwright \u811A\u672C\u5DF2\u590D\u5236\u5230\u526A\u8D34\u677F");
+});
+document.getElementById("btn-pw-download").addEventListener("click", () => {
+  if (!pwExportState.lastOutput) return;
+  const { code, filename } = pwExportState.lastOutput;
+  const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+  notify(`\u5DF2\u4E0B\u8F7D ${filename}`);
+});
+document.querySelector(".pw-run-cmd").addEventListener("click", async () => {
+  const cmd = document.getElementById("pw-run-cmd").textContent;
+  if (!cmd) return;
+  await navigator.clipboard.writeText(cmd);
+  notify("\u8FD0\u884C\u547D\u4EE4\u5DF2\u590D\u5236");
 });
 document.getElementById("import-file").addEventListener("change", async (e) => {
   const file = e.target.files?.[0];

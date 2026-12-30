@@ -17,6 +17,7 @@ var MessageType = class {
   static PAUSE_PAGE = "af:pause_page";
   static RECORD_LOG = "af:record_log";
   static UPDATE_BADGE = "af:update_badge";
+  static CAPTURE_VISIBLE_TAB = "af:capture_visible_tab";
 };
 var MatchType = class {
   static WILDCARD = "wildcard";
@@ -38,6 +39,12 @@ var ActionType = class {
   static KEYPRESS = "keypress";
   static SCROLL = "scroll";
   static WAIT = "wait";
+  static SCREENSHOT = "screenshot";
+};
+var ScreenshotMode = class {
+  static VIEWPORT = "viewport";
+  static FULL_PAGE = "full_page";
+  static ELEMENT = "element";
 };
 var SelectorMode = class {
   static CSS = "css";
@@ -224,6 +231,7 @@ function normalizeStep(step = {}) {
     selector: String(step.selector ?? ""),
     value: String(step.value ?? ""),
     checked: Boolean(step.checked ?? true),
+    screenshotMode: Object.values(ScreenshotMode).includes(step.screenshotMode) ? step.screenshotMode : ScreenshotMode.VIEWPORT,
     delayMs: Number.isFinite(Number(step.delayMs)) ? Math.max(0, Number(step.delayMs)) : Limits.DEFAULT_STEP_DELAY_MS,
     waitTimeoutMs: Number.isFinite(Number(step.waitTimeoutMs)) ? Math.max(200, Number(step.waitTimeoutMs)) : Limits.DEFAULT_WAIT_MS,
     repeatCount: Number.isFinite(Number(step.repeatCount)) ? Math.min(50, Math.max(1, Math.floor(Number(step.repeatCount)))) : 1,
@@ -273,7 +281,12 @@ function normalizeRule(rule = {}) {
     updatedAt: rule.updatedAt || (/* @__PURE__ */ new Date()).toISOString()
   };
 }
-var OPTIONAL_SELECTOR_ACTIONS = /* @__PURE__ */ new Set([ActionType.WAIT, ActionType.SCROLL, ActionType.KEYPRESS]);
+var OPTIONAL_SELECTOR_ACTIONS = /* @__PURE__ */ new Set([
+  ActionType.WAIT,
+  ActionType.SCROLL,
+  ActionType.KEYPRESS,
+  ActionType.SCREENSHOT
+]);
 function createScenarioTemplates() {
   return [
     normalizeRule({
@@ -546,6 +559,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             await refreshBadgeForTab(sender.tab.id, sender.tab.url);
           }
           sendResponse({ ok: true });
+          break;
+        }
+        case MessageType.CAPTURE_VISIBLE_TAB: {
+          const winId = sender.tab?.windowId ?? chrome.windows.WINDOW_ID_CURRENT;
+          const dataUrl = await chrome.tabs.captureVisibleTab(winId, { format: "png" });
+          sendResponse({ ok: true, dataUrl });
           break;
         }
         default:

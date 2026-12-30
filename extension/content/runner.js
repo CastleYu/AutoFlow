@@ -18,6 +18,7 @@
     static PAUSE_PAGE = "af:pause_page";
     static RECORD_LOG = "af:record_log";
     static UPDATE_BADGE = "af:update_badge";
+    static CAPTURE_VISIBLE_TAB = "af:capture_visible_tab";
   };
   var MatchType = class {
     static WILDCARD = "wildcard";
@@ -39,6 +40,12 @@
     static KEYPRESS = "keypress";
     static SCROLL = "scroll";
     static WAIT = "wait";
+    static SCREENSHOT = "screenshot";
+  };
+  var ScreenshotMode = class {
+    static VIEWPORT = "viewport";
+    static FULL_PAGE = "full_page";
+    static ELEMENT = "element";
   };
   var SelectorMode = class {
     static CSS = "css";
@@ -289,6 +296,7 @@
       selector: String(step.selector ?? ""),
       value: String(step.value ?? ""),
       checked: Boolean(step.checked ?? true),
+      screenshotMode: Object.values(ScreenshotMode).includes(step.screenshotMode) ? step.screenshotMode : ScreenshotMode.VIEWPORT,
       delayMs: Number.isFinite(Number(step.delayMs)) ? Math.max(0, Number(step.delayMs)) : Limits.DEFAULT_STEP_DELAY_MS,
       waitTimeoutMs: Number.isFinite(Number(step.waitTimeoutMs)) ? Math.max(200, Number(step.waitTimeoutMs)) : Limits.DEFAULT_WAIT_MS,
       repeatCount: Number.isFinite(Number(step.repeatCount)) ? Math.min(50, Math.max(1, Math.floor(Number(step.repeatCount)))) : 1,
@@ -338,7 +346,12 @@
       updatedAt: rule.updatedAt || (/* @__PURE__ */ new Date()).toISOString()
     };
   }
-  var OPTIONAL_SELECTOR_ACTIONS = /* @__PURE__ */ new Set([ActionType.WAIT, ActionType.SCROLL, ActionType.KEYPRESS]);
+  var OPTIONAL_SELECTOR_ACTIONS = /* @__PURE__ */ new Set([
+    ActionType.WAIT,
+    ActionType.SCROLL,
+    ActionType.KEYPRESS,
+    ActionType.SCREENSHOT
+  ]);
 
   // src/shared/storage.js
   var DEFAULT_SETTINGS = Object.freeze({
@@ -894,6 +907,159 @@
       window.scrollBy({ top: Number.isFinite(px) ? px : 500, behavior: "smooth" });
     }
   }
+  function sanitizeScreenshotName(rawName) {
+    const base = String(rawName || "").trim().replace(/[\\/:*?"<>|]/g, "_");
+    const name = base || `autoflow-${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19)}`;
+    return name.toLowerCase().endsWith(".png") ? name : `${name}.png`;
+  }
+  function triggerImageDownload(dataUrl, filename) {
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = sanitizeScreenshotName(filename);
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 200);
+  }
+  function loadImage(dataUrl) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("\u622A\u56FE\u56FE\u50CF\u89E3\u7801\u5931\u8D25"));
+      img.src = dataUrl;
+    });
+  }
+  async function captureVisibleTabPng() {
+    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+      throw new Error("\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u6269\u5C55\u539F\u751F\u622A\u56FE\uFF08\u9700\u5728 Chrome \u6269\u5C55\u4E0A\u4E0B\u6587\u4E2D\u8FD0\u884C\uFF09");
+    }
+    const resp = await chrome.runtime.sendMessage({ type: MessageType.CAPTURE_VISIBLE_TAB });
+    if (!resp?.ok || !resp.dataUrl) {
+      throw new Error(resp?.error || "\u9875\u9762\u622A\u56FE\u5931\u8D25");
+    }
+    return resp.dataUrl;
+  }
+  async function captureElementPng(el) {
+    el.scrollIntoView({ behavior: "instant", block: "center", inline: "center" });
+    await sleep(140);
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      throw new Error("\u76EE\u6807\u5143\u7D20\u5C3A\u5BF8\u4E3A\u7A7A\uFF0C\u65E0\u6CD5\u622A\u56FE");
+    }
+    const rawUrl = await captureVisibleTabPng();
+    const img = await loadImage(rawUrl);
+    const dpr = img.naturalWidth / Math.max(1, window.innerWidth);
+    const sx = Math.max(0, Math.round(rect.left * dpr));
+    const sy = Math.max(0, Math.round(rect.top * dpr));
+    const sw = Math.min(img.naturalWidth - sx, Math.max(1, Math.round(rect.width * dpr)));
+    const sh = Math.min(img.naturalHeight - sy, Math.max(1, Math.round(rect.height * dpr)));
+    const canvas = document.createElement("canvas");
+    canvas.width = sw;
+    canvas.height = sh;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+    return canvas.toDataURL("image/png");
+  }
+  async function captureFullScrollPng(containerEl) {
+    const MAX_CANVAS_HEIGHT = 16e3;
+    if (containerEl && containerEl.scrollHeight > containerEl.clientHeight + 4) {
+      containerEl.scrollIntoView({ behavior: "instant", block: "nearest" });
+      await sleep(120);
+      const origTop = containerEl.scrollTop;
+      const totalH2 = Math.min(containerEl.scrollHeight, MAX_CANVAS_HEIGHT);
+      const viewH2 = Math.max(1, containerEl.clientHeight);
+      const rect = containerEl.getBoundingClientRect();
+      let canvas2 = null;
+      let ctx2 = null;
+      let dpr2 = window.devicePixelRatio || 1;
+      try {
+        let y = 0;
+        let first = true;
+        while (y < totalH2) {
+          containerEl.scrollTop = y;
+          await sleep(first ? 160 : 540);
+          first = false;
+          const actualY = containerEl.scrollTop;
+          const rawUrl = await captureVisibleTabPng();
+          const img = await loadImage(rawUrl);
+          if (!canvas2) {
+            dpr2 = img.naturalWidth / Math.max(1, window.innerWidth);
+            canvas2 = document.createElement("canvas");
+            canvas2.width = Math.max(1, Math.round(rect.width * dpr2));
+            canvas2.height = Math.max(1, Math.round(totalH2 * dpr2));
+            ctx2 = canvas2.getContext("2d");
+          }
+          const sx = Math.max(0, Math.round(rect.left * dpr2));
+          const sy = Math.max(0, Math.round(rect.top * dpr2));
+          const sw = Math.min(img.naturalWidth - sx, canvas2.width);
+          const drawH = Math.min(viewH2, totalH2 - actualY);
+          const sh = Math.min(img.naturalHeight - sy, Math.max(1, Math.round(drawH * dpr2)));
+          ctx2.drawImage(img, sx, sy, sw, sh, 0, Math.round(actualY * dpr2), sw, sh);
+          if (actualY + viewH2 >= totalH2 - 2) break;
+          const nextY = actualY + viewH2;
+          if (nextY <= y) break;
+          y = nextY;
+        }
+        return canvas2 ? canvas2.toDataURL("image/png") : await captureVisibleTabPng();
+      } finally {
+        containerEl.scrollTop = origTop;
+      }
+    }
+    const origX = window.scrollX;
+    const origY = window.scrollY;
+    const docEl = document.documentElement;
+    const totalH = Math.min(
+      Math.max(docEl.scrollHeight, document.body?.scrollHeight || 0, window.innerHeight),
+      MAX_CANVAS_HEIGHT
+    );
+    const viewH = Math.max(1, window.innerHeight);
+    if (totalH <= viewH + 2) {
+      return captureVisibleTabPng();
+    }
+    let canvas = null;
+    let ctx = null;
+    let dpr = window.devicePixelRatio || 1;
+    try {
+      let y = 0;
+      let first = true;
+      while (y < totalH) {
+        window.scrollTo({ top: y, left: origX, behavior: "instant" });
+        await sleep(first ? 160 : 540);
+        first = false;
+        const actualY = Math.round(window.scrollY);
+        const rawUrl = await captureVisibleTabPng();
+        const img = await loadImage(rawUrl);
+        if (!canvas) {
+          dpr = img.naturalWidth / Math.max(1, window.innerWidth);
+          canvas = document.createElement("canvas");
+          canvas.width = img.naturalWidth;
+          canvas.height = Math.max(img.naturalHeight, Math.round(totalH * dpr));
+          ctx = canvas.getContext("2d");
+        }
+        const destY = Math.min(canvas.height - img.naturalHeight, Math.round(actualY * dpr));
+        ctx.drawImage(img, 0, Math.max(0, destY));
+        if (actualY + viewH >= totalH - 2) break;
+        const nextY = actualY + viewH;
+        if (nextY <= y) break;
+        y = nextY;
+      }
+      return canvas ? canvas.toDataURL("image/png") : await captureVisibleTabPng();
+    } finally {
+      window.scrollTo({ top: origY, left: origX, behavior: "instant" });
+    }
+  }
+  async function performScreenshot(el, mode, filename) {
+    let dataUrl;
+    if (mode === ScreenshotMode.ELEMENT) {
+      if (!el) throw new Error("\u5143\u7D20\u622A\u56FE\u9700\u8981\u6307\u5B9A\u76EE\u6807\u5143\u7D20");
+      dataUrl = await captureElementPng(el);
+    } else if (mode === ScreenshotMode.FULL_PAGE) {
+      dataUrl = await captureFullScrollPng(el || null);
+    } else {
+      dataUrl = await captureVisibleTabPng();
+    }
+    triggerImageDownload(dataUrl, filename);
+  }
   async function runStepOnce(step, variables) {
     const exactOnly = Boolean(step.exactMatch || step.selectorMode === SelectorMode.TEXT_EXACT);
     if (step.action === ActionType.WAIT) {
@@ -905,6 +1071,21 @@
       return;
     }
     const val = resolveValue(step.value, variables);
+    if (step.action === ActionType.SCREENSHOT) {
+      const shotMode = step.screenshotMode || ScreenshotMode.VIEWPORT;
+      let targetEl = null;
+      if (step.selector?.trim()) {
+        targetEl = await waitForTarget(step.selector, step.selectorMode, step.waitTimeoutMs, exactOnly);
+        if (!targetEl && shotMode === ScreenshotMode.ELEMENT) {
+          throw new Error(`\u672A\u627E\u5230\u622A\u56FE\u76EE\u6807\u5143\u7D20\uFF1A${step.selector}`);
+        }
+      } else if (shotMode === ScreenshotMode.ELEMENT) {
+        throw new Error("\u5143\u7D20\u622A\u56FE\u7F3A\u5C11\u76EE\u6807\u9009\u62E9\u5668");
+      }
+      await performScreenshot(targetEl, shotMode, val);
+      if (step.delayMs > 0) await sleep(step.delayMs);
+      return;
+    }
     if (step.action === ActionType.SCROLL && !step.selector?.trim()) {
       scrollTarget(null, val);
       if (step.delayMs > 0) await sleep(step.delayMs);

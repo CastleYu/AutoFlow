@@ -82,6 +82,7 @@
                 <button class="ops-btn" id="btn-clone-rule" type="button" data-tip="复制当前规则为新实例"></button>
                 <button class="ops-btn danger" id="btn-delete-rule" type="button" data-tip="删除当前规则"></button>
               </div>
+              <button class="btn xs with-ico" id="btn-export-pw" type="button" data-tip="将当前规则导出为可执行的 Playwright 脚本（TS / JS / Python）">Playwright</button>
               <button class="btn xs primary with-ico" id="btn-save-rule" type="submit" data-tip="保存当前规则的全部修改">保存</button>
             </div>
           </header>
@@ -189,6 +190,39 @@
               <span class="muted-text" id="import-status"></span>
             </div>
           </div>
+
+          <div class="panel-card transfer-span-2">
+            <div class="card-head">
+              <h3>批量导出 Playwright 自动化脚本套件</h3>
+              <span class="muted-text">将所选分组的全部规则一键生成为可执行脚本（支持 TS / Node.js / Python）</span>
+            </div>
+            <div class="pw-suite-controls">
+              <label class="field">
+                <span>规则分组</span>
+                <select id="pw-suite-group">
+                  <option value="">全部规则</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>脚本格式</span>
+                <select id="pw-suite-format">
+                  <option value="ts_test">Playwright Test (.spec.ts)</option>
+                  <option value="node_script">独立 Node 脚本 (.mjs)</option>
+                  <option value="python_sync">Python Playwright (.py)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>敏感变量</span>
+                <select id="pw-suite-secret">
+                  <option value="env">环境变量占位（推荐，安全）</option>
+                  <option value="inline">明文内联（仅本地调试）</option>
+                </select>
+              </label>
+              <div class="btn-row">
+                <button class="btn primary with-ico" id="btn-pw-suite-preview" type="button">生成并预览脚本</button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -238,6 +272,65 @@
     <div class="modal-footer">
       <button class="btn" id="btn-cancel-delete" type="button">取消</button>
       <button class="btn danger" id="btn-confirm-delete" type="button">删除</button>
+    </div>
+  </dialog>
+
+  <!-- Playwright Export Dialog -->
+  <dialog id="pw-dialog" class="modal pw-modal">
+    <div class="pw-modal-head">
+      <div>
+        <h3 id="pw-dialog-title">导出 Playwright 脚本</h3>
+        <div class="muted-text" id="pw-dialog-subtitle"></div>
+      </div>
+      <div class="pw-format-tabs" id="pw-format-tabs" role="tablist">
+        <button type="button" class="pw-tab active" data-format="ts_test">TS Test (.spec.ts)</button>
+        <button type="button" class="pw-tab" data-format="node_script">Node (.mjs)</button>
+        <button type="button" class="pw-tab" data-format="python_sync">Python (.py)</button>
+      </div>
+    </div>
+
+    <div class="pw-config-bar">
+      <label class="pw-cfg-url" id="pw-url-wrap">
+        <span>目标网址</span>
+        <input type="text" id="pw-start-url" class="mono" placeholder="自动推导或留空使用 TARGET_URL 环境变量">
+      </label>
+      <label class="pw-cfg-select">
+        <span>敏感变量</span>
+        <select id="pw-secret-mode">
+          <option value="env">环境变量占位</option>
+          <option value="inline">明文内联</option>
+        </select>
+      </label>
+      <label class="pw-cfg-check" data-tip="在脚本中保留每个步骤配置的等待延时">
+        <input type="checkbox" id="pw-include-delays" checked>
+        <span>保留延时</span>
+      </label>
+      <label class="pw-cfg-check" id="pw-headless-wrap" hidden data-tip="勾选后在后台无界面运行浏览器">
+        <input type="checkbox" id="pw-headless">
+        <span>无头模式</span>
+      </label>
+    </div>
+
+    <div class="pw-warn-box" id="pw-warn-box" hidden></div>
+
+    <div class="pw-code-wrap">
+      <div class="pw-code-bar">
+        <span class="mono" id="pw-filename">script.spec.ts</span>
+        <span class="muted-text" id="pw-code-meta"></span>
+      </div>
+      <pre class="pw-code-box"><code id="pw-code-preview"></code></pre>
+    </div>
+
+    <div class="pw-modal-foot">
+      <div class="pw-run-cmd" data-tip="点击复制运行命令">
+        <span class="pw-run-label">运行命令</span>
+        <code id="pw-run-cmd" class="mono"></code>
+      </div>
+      <div class="pw-foot-actions">
+        <button class="btn" id="btn-pw-close" type="button">关闭</button>
+        <button class="btn" id="btn-pw-copy" type="button">复制代码</button>
+        <button class="btn primary" id="btn-pw-download" type="button">下载脚本</button>
+      </div>
     </div>
   </dialog>
 

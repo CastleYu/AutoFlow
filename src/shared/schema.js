@@ -6,6 +6,7 @@ import {
   ImportMode,
   Limits,
   MatchType,
+  ScreenshotMode,
   SelectorMode,
   TriggerMode
 } from './constants.js';
@@ -46,6 +47,9 @@ export function normalizeStep(step = {}) {
     selector: String(step.selector ?? ''),
     value: String(step.value ?? ''),
     checked: Boolean(step.checked ?? true),
+    screenshotMode: Object.values(ScreenshotMode).includes(step.screenshotMode)
+      ? step.screenshotMode
+      : ScreenshotMode.VIEWPORT,
     delayMs: Number.isFinite(Number(step.delayMs))
       ? Math.max(0, Number(step.delayMs))
       : Limits.DEFAULT_STEP_DELAY_MS,
@@ -117,7 +121,12 @@ export function normalizeRule(rule = {}) {
   };
 }
 
-const OPTIONAL_SELECTOR_ACTIONS = new Set([ActionType.WAIT, ActionType.SCROLL, ActionType.KEYPRESS]);
+const OPTIONAL_SELECTOR_ACTIONS = new Set([
+  ActionType.WAIT,
+  ActionType.SCROLL,
+  ActionType.KEYPRESS,
+  ActionType.SCREENSHOT
+]);
 
 export function validateRule(rule) {
   const errors = [];
@@ -150,7 +159,10 @@ export function validateRule(rule) {
     errors.push('至少需要添加一个执行步骤');
   } else {
     rule.steps.forEach((step, idx) => {
-      if (!OPTIONAL_SELECTOR_ACTIONS.has(step.action) && !step.selector?.trim()) {
+      const needsElementSelector =
+        !OPTIONAL_SELECTOR_ACTIONS.has(step.action) ||
+        (step.action === ActionType.SCREENSHOT && step.screenshotMode === ScreenshotMode.ELEMENT);
+      if (needsElementSelector && !step.selector?.trim()) {
         errors.push(`第 ${idx + 1} 步缺少目标选择器或关键字`);
       }
       if (step.selectorMode === SelectorMode.XPATH && step.selector?.trim()) {

@@ -107,6 +107,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ ok: true });
           break;
         }
+        case MessageType.CAPTURE_VISIBLE_TAB: {
+          const winId = sender.tab?.windowId ?? chrome.windows.WINDOW_ID_CURRENT;
+          const dataUrl = await chrome.tabs.captureVisibleTab(winId, { format: 'png' });
+          sendResponse({ ok: true, dataUrl });
+          break;
+        }
         default:
           sendResponse({ ok: false, error: 'Unknown message type' });
       }

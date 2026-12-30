@@ -1,4 +1,11 @@
-import { ActionType, ConditionType, ErrorPolicy, SelectorMode } from '../shared/constants.js';
+import {
+  ActionType,
+  ConditionType,
+  ErrorPolicy,
+  MessageType,
+  ScreenshotMode,
+  SelectorMode
+} from '../shared/constants.js';
 import { interpolate } from '../shared/matcher.js';
 
 const CLICKABLE_QUERY = [
@@ -608,6 +615,179 @@ function scrollTarget(el, val) {
   }
 }
 
+function sanitizeScreenshotName(rawName) {
+  const base = String(rawName || '')
+    .trim()
+    .replace(/[\\/:*?"<>|]/g, '_');
+  const name = base || `autoflow-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
+  return name.toLowerCase().endsWith('.png') ? name : `${name}.png`;
+}
+
+function triggerImageDownload(dataUrl, filename) {
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = sanitizeScreenshotName(filename);
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 200);
+}
+
+function loadImage(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('截图图像解码失败'));
+    img.src = dataUrl;
+  });
+}
+
+async function captureVisibleTabPng() {
+  if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+    throw new Error('当前环境不支持扩展原生截图（需在 Chrome 扩展上下文中运行）');
+  }
+  const resp = await chrome.runtime.sendMessage({ type: MessageType.CAPTURE_VISIBLE_TAB });
+  if (!resp?.ok || !resp.dataUrl) {
+    throw new Error(resp?.error || '页面截图失败');
+  }
+  return resp.dataUrl;
+}
+
+async function captureElementPng(el) {
+  el.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
+  await sleep(140);
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    throw new Error('目标元素尺寸为空，无法截图');
+  }
+
+  const rawUrl = await captureVisibleTabPng();
+  const img = await loadImage(rawUrl);
+  const dpr = img.naturalWidth / Math.max(1, window.innerWidth);
+
+  const sx = Math.max(0, Math.round(rect.left * dpr));
+  const sy = Math.max(0, Math.round(rect.top * dpr));
+  const sw = Math.min(img.naturalWidth - sx, Math.max(1, Math.round(rect.width * dpr)));
+  const sh = Math.min(img.naturalHeight - sy, Math.max(1, Math.round(rect.height * dpr)));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = sw;
+  canvas.height = sh;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  return canvas.toDataURL('image/png');
+}
+
+async function captureFullScrollPng(containerEl) {
+  const MAX_CANVAS_HEIGHT = 16000;
+  // Scrollable container element mode (if user specified a scrollable container selector)
+  if (containerEl && containerEl.scrollHeight > containerEl.clientHeight + 4) {
+    containerEl.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+    await sleep(120);
+    const origTop = containerEl.scrollTop;
+    const totalH = Math.min(containerEl.scrollHeight, MAX_CANVAS_HEIGHT);
+    const viewH = Math.max(1, containerEl.clientHeight);
+    const rect = containerEl.getBoundingClientRect();
+    let canvas = null;
+    let ctx = null;
+    let dpr = window.devicePixelRatio || 1;
+
+    try {
+      let y = 0;
+      let first = true;
+      while (y < totalH) {
+        containerEl.scrollTop = y;
+        await sleep(first ? 160 : 540);
+        first = false;
+        const actualY = containerEl.scrollTop;
+        const rawUrl = await captureVisibleTabPng();
+        const img = await loadImage(rawUrl);
+        if (!canvas) {
+          dpr = img.naturalWidth / Math.max(1, window.innerWidth);
+          canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(rect.width * dpr));
+          canvas.height = Math.max(1, Math.round(totalH * dpr));
+          ctx = canvas.getContext('2d');
+        }
+        const sx = Math.max(0, Math.round(rect.left * dpr));
+        const sy = Math.max(0, Math.round(rect.top * dpr));
+        const sw = Math.min(img.naturalWidth - sx, canvas.width);
+        const drawH = Math.min(viewH, totalH - actualY);
+        const sh = Math.min(img.naturalHeight - sy, Math.max(1, Math.round(drawH * dpr)));
+        ctx.drawImage(img, sx, sy, sw, sh, 0, Math.round(actualY * dpr), sw, sh);
+        if (actualY + viewH >= totalH - 2) break;
+        const nextY = actualY + viewH;
+        if (nextY <= y) break;
+        y = nextY;
+      }
+      return canvas ? canvas.toDataURL('image/png') : await captureVisibleTabPng();
+    } finally {
+      containerEl.scrollTop = origTop;
+    }
+  }
+
+  // Whole-document full-page scroll stitching
+  const origX = window.scrollX;
+  const origY = window.scrollY;
+  const docEl = document.documentElement;
+  const totalH = Math.min(
+    Math.max(docEl.scrollHeight, document.body?.scrollHeight || 0, window.innerHeight),
+    MAX_CANVAS_HEIGHT
+  );
+  const viewH = Math.max(1, window.innerHeight);
+
+  if (totalH <= viewH + 2) {
+    return captureVisibleTabPng();
+  }
+
+  let canvas = null;
+  let ctx = null;
+  let dpr = window.devicePixelRatio || 1;
+
+  try {
+    let y = 0;
+    let first = true;
+    while (y < totalH) {
+      window.scrollTo({ top: y, left: origX, behavior: 'instant' });
+      // Chrome captureVisibleTab rate limit is ~2 calls/sec; throttle smoothly
+      await sleep(first ? 160 : 540);
+      first = false;
+      const actualY = Math.round(window.scrollY);
+      const rawUrl = await captureVisibleTabPng();
+      const img = await loadImage(rawUrl);
+      if (!canvas) {
+        dpr = img.naturalWidth / Math.max(1, window.innerWidth);
+        canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = Math.max(img.naturalHeight, Math.round(totalH * dpr));
+        ctx = canvas.getContext('2d');
+      }
+      const destY = Math.min(canvas.height - img.naturalHeight, Math.round(actualY * dpr));
+      ctx.drawImage(img, 0, Math.max(0, destY));
+      if (actualY + viewH >= totalH - 2) break;
+      const nextY = actualY + viewH;
+      if (nextY <= y) break;
+      y = nextY;
+    }
+    return canvas ? canvas.toDataURL('image/png') : await captureVisibleTabPng();
+  } finally {
+    window.scrollTo({ top: origY, left: origX, behavior: 'instant' });
+  }
+}
+
+async function performScreenshot(el, mode, filename) {
+  let dataUrl;
+  if (mode === ScreenshotMode.ELEMENT) {
+    if (!el) throw new Error('元素截图需要指定目标元素');
+    dataUrl = await captureElementPng(el);
+  } else if (mode === ScreenshotMode.FULL_PAGE) {
+    dataUrl = await captureFullScrollPng(el || null);
+  } else {
+    dataUrl = await captureVisibleTabPng();
+  }
+  triggerImageDownload(dataUrl, filename);
+}
+
 async function runStepOnce(step, variables) {
   const exactOnly = Boolean(step.exactMatch || step.selectorMode === SelectorMode.TEXT_EXACT);
 
@@ -621,6 +801,22 @@ async function runStepOnce(step, variables) {
   }
 
   const val = resolveValue(step.value, variables);
+
+  if (step.action === ActionType.SCREENSHOT) {
+    const shotMode = step.screenshotMode || ScreenshotMode.VIEWPORT;
+    let targetEl = null;
+    if (step.selector?.trim()) {
+      targetEl = await waitForTarget(step.selector, step.selectorMode, step.waitTimeoutMs, exactOnly);
+      if (!targetEl && shotMode === ScreenshotMode.ELEMENT) {
+        throw new Error(`未找到截图目标元素：${step.selector}`);
+      }
+    } else if (shotMode === ScreenshotMode.ELEMENT) {
+      throw new Error('元素截图缺少目标选择器');
+    }
+    await performScreenshot(targetEl, shotMode, val);
+    if (step.delayMs > 0) await sleep(step.delayMs);
+    return;
+  }
 
   if (step.action === ActionType.SCROLL && !step.selector?.trim()) {
     scrollTarget(null, val);

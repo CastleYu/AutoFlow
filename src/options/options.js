@@ -5,11 +5,15 @@ import {
   ExportMode,
   ImportMode,
   MatchType,
+  PlaywrightFormat,
+  PlaywrightSecretMode,
   RunStatus,
+  ScreenshotMode,
   SelectorMode,
   TriggerMode
 } from '../shared/constants.js';
 import { getRuleUrlMatches, matchUrl } from '../shared/matcher.js';
+import { generatePlaywrightScript, inferStartUrl } from '../shared/playwright-exporter.js';
 import {
   cloneRuleForInstance,
   createScenarioTemplates,
@@ -38,6 +42,8 @@ const elStats = document.getElementById('header-stats');
 const elSearch = document.getElementById('search-rules');
 const elFilterGroup = document.getElementById('filter-group');
 const elExportGroup = document.getElementById('export-group');
+const elPwSuiteGroup = document.getElementById('pw-suite-group');
+const elPwDialog = document.getElementById('pw-dialog');
 const elEditorEmpty = document.getElementById('editor-empty');
 const elForm = document.getElementById('rule-form');
 const elErrors = document.getElementById('form-errors');
@@ -79,7 +85,14 @@ const ACTION_ITEMS = [
   { value: ActionType.SELECT, label: '下拉', desc: '按选项值或文字自动选择下拉框', icon: 'list' },
   { value: ActionType.WAIT, label: '等待', desc: '等待目标元素出现（填最大超时毫秒）', icon: 'clock' },
   { value: ActionType.KEYPRESS, label: '按键', desc: '模拟键盘按键，如 Enter 自动提交', icon: 'keyboard' },
-  { value: ActionType.SCROLL, label: '滚动', desc: '滚动到目标元素，或填 bottom / top', icon: 'scroll' }
+  { value: ActionType.SCROLL, label: '滚动', desc: '滚动到目标元素，或填 bottom / top', icon: 'scroll' },
+  { value: ActionType.SCREENSHOT, label: '截屏', desc: '截取当前可视区域、指定元素或整页/容器长截图', icon: 'camera' }
+];
+
+const SCREENSHOT_MODE_ITEMS = [
+  { value: ScreenshotMode.VIEWPORT, label: '可视区域', desc: '截取当前窗口可见画面（无需填选择器）', icon: 'camera' },
+  { value: ScreenshotMode.FULL_PAGE, label: '滚动长图', desc: '自动滚动拼接整页长图；若填了容器选择器则截取该滚动区域', icon: 'scroll' },
+  { value: ScreenshotMode.ELEMENT, label: '指定元素', desc: '仅裁切截取左侧选择器命中的目标元素区域', icon: 'crosshair' }
 ];
 
 const TRIGGER_ITEMS = [
@@ -137,6 +150,7 @@ function getActionTone(action) {
   if (action === ActionType.CLICK) return 'tone-click';
   if (action === ActionType.CHECK) return 'tone-check';
   if (action === ActionType.SELECT) return 'tone-select';
+  if (action === ActionType.SCREENSHOT) return 'tone-shot';
   return 'tone-util';
 }
 
@@ -152,6 +166,8 @@ function hasStepAdvancedConfig(step) {
 function mountStaticIcons() {
   document.getElementById('btn-clone-rule').appendChild(icon('copy', 14));
   document.getElementById('btn-delete-rule').appendChild(icon('trash', 14));
+  document.getElementById('btn-export-pw').prepend(icon('terminal', 13));
+  document.getElementById('btn-pw-suite-preview').prepend(icon('terminal', 13));
   const saveBtn = document.getElementById('btn-save-rule');
   saveBtn.prepend(icon('save', 13));
 
@@ -176,7 +192,7 @@ function updateGroupSelects() {
   elStats.textContent = `${enabledCount} / ${rules.length}`;
 
   const groups = Array.from(new Set(rules.map((r) => r.group).filter(Boolean))).sort();
-  for (const sel of [elFilterGroup, elExportGroup]) {
+  for (const sel of [elFilterGroup, elExportGroup, elPwSuiteGroup]) {
     const prev = sel.value;
     sel.textContent = '';
     const allOpt = document.createElement('option');
@@ -530,6 +546,35 @@ function renderActionValueControl(valArea, step) {
       step.waitTimeoutMs = Math.max(200, Number(inp.value) || 200);
     });
     valArea.prepend(inp);
+    return;
+  }
+
+  if (step.action === ActionType.SCREENSHOT) {
+    const shotWrap = document.createElement('div');
+    shotWrap.className = 'shot-val-wrap';
+
+    const shotModeSelect = createCustomSelect({
+      items: SCREENSHOT_MODE_ITEMS,
+      value: step.screenshotMode || ScreenshotMode.VIEWPORT,
+      className: 'val-shot-trigger',
+      tip: '选择截屏范围：当前可视区域、整页/容器长截图，或指定元素截图',
+      onChange: (v) => {
+        step.screenshotMode = v;
+      }
+    });
+
+    const nameField = createTokenInput({
+      value: step.value,
+      placeholder: '文件名（可选，如 shot-{{$date}}.png）',
+      className: 'bare',
+      getVariables: () => draftRule?.variables || [],
+      onInput: (val) => {
+        step.value = val;
+      }
+    });
+
+    shotWrap.append(shotModeSelect, nameField);
+    valArea.prepend(shotWrap);
     return;
   }
 
@@ -1137,6 +1182,152 @@ document.getElementById('btn-export-download').addEventListener('click', () => {
 document.getElementById('btn-export-copy').addEventListener('click', async () => {
   await navigator.clipboard.writeText(buildExportJson());
   notify('已复制到剪贴板');
+});
+
+// Playwright Export Dialog Logic
+let pwExportState = {
+  rules: [],
+  logs: [],
+  format: PlaywrightFormat.TS_TEST,
+  lastOutput: null
+};
+
+function renderPlaywrightPreview() {
+  if (!pwExportState.rules.length) return;
+  const format = pwExportState.format;
+  const secretMode = document.getElementById('pw-secret-mode').value;
+  const startUrl = document.getElementById('pw-start-url').value.trim();
+  const includeDelays = document.getElementById('pw-include-delays').checked;
+  const headless = document.getElementById('pw-headless').checked;
+
+  document.getElementById('pw-headless-wrap').hidden = format === PlaywrightFormat.TS_TEST;
+  document.getElementById('pw-url-wrap').hidden = pwExportState.rules.length > 1;
+
+  const out = generatePlaywrightScript(pwExportState.rules, {
+    format,
+    secretMode,
+    startUrl,
+    logs: pwExportState.logs,
+    includeDelays,
+    headless
+  });
+  pwExportState.lastOutput = out;
+
+  document.getElementById('pw-filename').textContent = out.filename;
+  const linesCount = out.code.split('\n').length;
+  document.getElementById('pw-code-meta').textContent = `${linesCount} 行 · ${out.code.length} 字符`;
+  document.getElementById('pw-code-preview').textContent = out.code;
+  document.getElementById('pw-run-cmd').textContent = out.runCommand;
+
+  const warnBox = document.getElementById('pw-warn-box');
+  if (out.warnings.length > 0) {
+    warnBox.textContent = out.warnings.join('；');
+    warnBox.hidden = false;
+  } else {
+    warnBox.hidden = true;
+  }
+}
+
+async function openPlaywrightDialog(targetRules, presetOpts = {}) {
+  const validRules = targetRules.filter(Boolean);
+  if (validRules.length === 0) {
+    notify('当前没有可导出的规则');
+    return;
+  }
+  const logs = await Store.getLogs();
+  pwExportState.rules = validRules;
+  pwExportState.logs = logs;
+  pwExportState.format = presetOpts.format || PlaywrightFormat.TS_TEST;
+
+  document.querySelectorAll('#pw-format-tabs .pw-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.format === pwExportState.format);
+  });
+
+  if (presetOpts.secretMode) {
+    document.getElementById('pw-secret-mode').value = presetOpts.secretMode;
+  }
+
+  document.getElementById('pw-dialog-title').textContent =
+    validRules.length === 1
+      ? `导出 Playwright · ${validRules[0].name}`
+      : `导出 Playwright 套件（共 ${validRules.length} 条规则）`;
+  document.getElementById('pw-dialog-subtitle').textContent =
+    validRules.length === 1
+      ? `共 ${validRules[0].steps.length} 个执行步骤，支持 TS / Node.js / Python`
+      : '每条规则生成独立用例/函数，支持 TS / Node.js / Python';
+
+  document.getElementById('pw-start-url').value =
+    validRules.length === 1 ? inferStartUrl(validRules[0], logs) : '';
+
+  renderPlaywrightPreview();
+  elPwDialog.showModal();
+}
+
+document.getElementById('btn-export-pw').addEventListener('click', () => {
+  if (!draftRule) return;
+  const currentDraft = normalizeRule({
+    ...draftRule,
+    enabled: document.getElementById('f-enabled').checked,
+    name: document.getElementById('f-name').value,
+    group: document.getElementById('f-group').value,
+    cooldownMs: Number(document.getElementById('f-cooldown').value) || 0,
+    notes: document.getElementById('f-notes').value
+  });
+  openPlaywrightDialog([currentDraft]);
+});
+
+document.getElementById('btn-pw-suite-preview').addEventListener('click', () => {
+  const grp = elPwSuiteGroup.value;
+  const target = grp ? rules.filter((r) => r.group === grp) : rules;
+  openPlaywrightDialog(target, {
+    format: document.getElementById('pw-suite-format').value,
+    secretMode: document.getElementById('pw-suite-secret').value
+  });
+});
+
+document.querySelectorAll('#pw-format-tabs .pw-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    pwExportState.format = btn.dataset.format;
+    document.querySelectorAll('#pw-format-tabs .pw-tab').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    renderPlaywrightPreview();
+  });
+});
+
+for (const id of ['pw-start-url', 'pw-secret-mode', 'pw-include-delays', 'pw-headless']) {
+  const evt = id === 'pw-start-url' ? 'input' : 'change';
+  document.getElementById(id).addEventListener(evt, renderPlaywrightPreview);
+}
+
+document.getElementById('btn-pw-close').addEventListener('click', () => {
+  elPwDialog.close();
+});
+
+document.getElementById('btn-pw-copy').addEventListener('click', async () => {
+  if (!pwExportState.lastOutput) return;
+  await navigator.clipboard.writeText(pwExportState.lastOutput.code);
+  notify('Playwright 脚本已复制到剪贴板');
+});
+
+document.getElementById('btn-pw-download').addEventListener('click', () => {
+  if (!pwExportState.lastOutput) return;
+  const { code, filename } = pwExportState.lastOutput;
+  const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+  notify(`已下载 ${filename}`);
+});
+
+document.querySelector('.pw-run-cmd').addEventListener('click', async () => {
+  const cmd = document.getElementById('pw-run-cmd').textContent;
+  if (!cmd) return;
+  await navigator.clipboard.writeText(cmd);
+  notify('运行命令已复制');
 });
 
 document.getElementById('import-file').addEventListener('change', async (e) => {

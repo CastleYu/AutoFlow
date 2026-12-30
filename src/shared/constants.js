@@ -17,6 +17,7 @@ export class MessageType {
   static PAUSE_PAGE = 'af:pause_page';
   static RECORD_LOG = 'af:record_log';
   static UPDATE_BADGE = 'af:update_badge';
+  static CAPTURE_VISIBLE_TAB = 'af:capture_visible_tab';
 }
 
 export class MatchType {
@@ -41,6 +42,24 @@ export class ActionType {
   static KEYPRESS = 'keypress';
   static SCROLL = 'scroll';
   static WAIT = 'wait';
+  static SCREENSHOT = 'screenshot';
+}
+
+export class ScreenshotMode {
+  static VIEWPORT = 'viewport';
+  static FULL_PAGE = 'full_page';
+  static ELEMENT = 'element';
+}
+
+export class PlaywrightFormat {
+  static TS_TEST = 'ts_test';
+  static NODE_SCRIPT = 'node_script';
+  static PYTHON_SYNC = 'python_sync';
+}
+
+export class PlaywrightSecretMode {
+  static ENV = 'env';
+  static INLINE = 'inline';
 }
 
 export class SelectorMode {
